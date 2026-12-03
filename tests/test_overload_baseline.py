@@ -1,0 +1,70 @@
+"""Characterisation tests: measure today's agent-overload behaviour (offline, no LLM).
+
+These pin the *current* numbers so a fix can be shown to change them.
+"""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+
+from server.agents.execution_agent.agent import ExecutionAgent
+from server.agents.interaction_agent.runtime import InteractionAgentRuntime
+from server.services.execution import get_agent_roster, get_execution_agent_logs
+
+from .conftest import LLMCall, completion, drain, tool_call
+
+TOPICS = ["Flight", "Invoice", "Recruiter", "Dentist", "Landlord", "Newsletter", "Birthday", "Taxes"]
+
+
+def _seed_roster(n: int) -> None:
+    roster = get_agent_roster()
+    for i in range(n):
+        roster.add_agent(f"{TOPICS[i % len(TOPICS)]} follow-up #{i}")
+
+
+def _ack_only(call: LLMCall):
+    if call.tool_results:
+        return completion("")
+    return completion("", [tool_call("send_message_to_user", "c1", message="ok")])
+
+
+@pytest.mark.parametrize("n_agents", [0, 10, 100, 500])
+async def test_roster_is_sent_whole_on_every_ia_call(isolated_data, fake_llm, fresh_batch_manager, n_agents):
+    _seed_roster(n_agents)
+    fake_llm.interaction = _ack_only
+
+    result = await InteractionAgentRuntime().execute("what's on my plate today?")
+    await drain()
+    assert result.success
+
+    ia_calls = fake_llm.by_role("interaction")
+    assert len(ia_calls) == 2  # tool call + finish
+    for call in ia_calls:  # roster block is re-sent on every loop iteration
+        block = re.search(r"<active_agents>(.*?)</active_agents>", call.messages[0]["content"], re.S).group(1)
+        assert block.count("<agent name=") == n_agents
+    # ~19-21 chars per agent; record for the write-up
+    print(f"\nn_agents={n_agents} first_call_prompt_chars={ia_calls[0].prompt_chars}")
+
+
+async def test_execution_agent_history_is_unbounded(isolated_data):
+    logs = get_execution_agent_logs()
+    name = "Flight follow-up"
+    sizes = []
+    for i in range(30):
+        logs.record_request(name, f"check flight UA{i} status and tell me the gate")
+        logs.record_agent_response(name, f"UA{i} departs from gate B{i} at 17:{i:02d}")
+        sizes.append(len(ExecutionAgent(name).build_system_prompt_with_history()))
+    # conversation_limit defaults to None, so every past request is replayed
+    assert sizes == sorted(sizes) and sizes[-1] - sizes[0] > 29 * 100
+
+
+async def test_gmail_actions_are_logged_under_a_phantom_agent(isolated_data, fake_gmail):
+    from server.agents.execution_agent.tools import get_tool_registry
+
+    registry = get_tool_registry(agent_name="Email to Bob")
+    registry["gmail_create_draft"](recipient_email="b@example.com", subject="s", body="b")
+    # tools/gmail.py:11 logs to "gmail-execution-agent", not the calling agent
+    assert "gmail-execution-agent" in get_execution_agent_logs().list_agents()
+    assert "gmail-execution-agent" not in get_agent_roster().get_agents()
