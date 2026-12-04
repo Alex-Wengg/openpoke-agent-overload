@@ -67,6 +67,11 @@ class Settings(BaseModel):
     enable_docs: bool = Field(default=os.getenv("OPENPOKE_ENABLE_DOCS", "1") != "0")
     docs_url: Optional[str] = Field(default=os.getenv("OPENPOKE_DOCS_URL", "/docs"))
 
+    # Agent directory in the interaction-agent prompt
+    agent_directory_limit: int = Field(default=_env_int("OPENPOKE_AGENT_DIRECTORY_LIMIT", 100))
+    agent_directory_open_cards: int = Field(default=_env_int("OPENPOKE_AGENT_DIRECTORY_OPEN_CARDS", 10))
+    agent_directory_matches: int = Field(default=_env_int("OPENPOKE_AGENT_DIRECTORY_MATCHES", 5))
+
     # Summarisation controls
     conversation_summary_threshold: int = Field(default=100)
     conversation_summary_tail_size: int = Field(default=10)

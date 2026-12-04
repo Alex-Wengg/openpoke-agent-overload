@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set
 
 from .agent import build_system_prompt, prepare_message_with_history
-from .tools import ToolResult, get_tool_schemas, handle_tool_call
+from .tools import ToolResult, begin_turn, end_turn, get_tool_schemas, handle_tool_call
 from ...config import get_settings
 from ...services.conversation import get_conversation_log, get_working_memory_log
 from ...openrouter_client import request_chat_completion
@@ -139,6 +139,13 @@ class InteractionAgentRuntime:
     ) -> _LoopSummary:
         """Iteratively query the LLM until it issues a final response."""
 
+        turn = begin_turn()
+        try:
+            return await self._loop(system_prompt, messages)
+        finally:
+            end_turn(turn)
+
+    async def _loop(self, system_prompt: str, messages: List[Dict[str, Any]]) -> _LoopSummary:
         summary = _LoopSummary()
 
         for iteration in range(self.MAX_TOOL_ITERATIONS):

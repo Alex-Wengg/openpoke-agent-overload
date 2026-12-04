@@ -91,7 +91,10 @@ async def test_ia_dispatches_new_agent_and_receives_batch_result(
     agent_turns = [c for c in ia_calls if "<new_agent_message>" in c.last_user_content]
     assert len(agent_turns) >= 1
     assert f"[SUCCESS] {AGENT}: Draft created (id d-1)" in agent_turns[0].last_user_content
-    assert f'<agent name="{AGENT}" />' in agent_turns[0].last_user_content
+    # the draft the execution agent created is now on that agent's card, then its purpose
+    assert f'<agent name="{AGENT}">open draft d-1 to bob@example.com · Demo moved · Draft an email' in (
+        agent_turns[0].last_user_content
+    )
 
     # 4. both user-visible replies landed in the conversation log
     replies = [m.content for m in get_conversation_log().to_chat_messages() if m.role == "assistant"]

@@ -18,6 +18,7 @@ import os
 import socket
 import sys
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -253,6 +254,22 @@ def fresh_batch_manager(monkeypatch):
     manager = ExecutionBatchManager(timeout_seconds=5)
     monkeypatch.setattr(ia_tools, "_EXECUTION_BATCH_MANAGER", manager)
     return manager
+
+
+@pytest.fixture
+def captured_dispatches(monkeypatch) -> List[tuple]:
+    """Replace the IA's batch manager with a recorder: dispatches are captured, nothing runs."""
+    from server.agents.interaction_agent import tools as ia_tools
+
+    calls: List[tuple] = []
+
+    class _Capture:
+        async def execute_agent(self, agent_name, instructions, request_id=None):
+            calls.append((agent_name, instructions))
+            return SimpleNamespace(success=True)
+
+    monkeypatch.setattr(ia_tools, "_EXECUTION_BATCH_MANAGER", _Capture())
+    return calls
 
 
 async def drain(timeout: float = 5.0) -> None:

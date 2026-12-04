@@ -31,7 +31,8 @@ def _ack_only(call: LLMCall):
 
 
 @pytest.mark.parametrize("n_agents", [0, 10, 100, 500])
-async def test_roster_is_sent_whole_on_every_ia_call(isolated_data, fake_llm, fresh_batch_manager, n_agents):
+async def test_agent_directory_is_bounded(isolated_data, fake_llm, fresh_batch_manager, settings, n_agents):
+    # upstream listed all n agents on every IA call; the directory now stops at the limit
     _seed_roster(n_agents)
     fake_llm.interaction = _ack_only
 
@@ -41,10 +42,12 @@ async def test_roster_is_sent_whole_on_every_ia_call(isolated_data, fake_llm, fr
 
     ia_calls = fake_llm.by_role("interaction")
     assert len(ia_calls) == 2  # tool call + finish
-    for call in ia_calls:  # roster block is re-sent on every loop iteration
+    limit = settings.agent_directory_limit
+    for call in ia_calls:
         block = re.search(r"<active_agents>(.*?)</active_agents>", call.messages[0]["content"], re.S).group(1)
-        assert block.count("<agent name=") == n_agents
-    # ~19-21 chars per agent; record for the write-up
+        assert block.count("<agent name=") == min(n_agents, limit)
+        if n_agents > limit:
+            assert f'<hidden_agents count="{n_agents - limit}" />' in block
     print(f"\nn_agents={n_agents} first_call_prompt_chars={ia_calls[0].prompt_chars}")
 
 
