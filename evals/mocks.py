@@ -190,10 +190,35 @@ POLICIES: Dict[str, Callable[..., Dict]] = {
 }
 
 
+def held_for(payload: Dict) -> Optional[str]:
+    """If the last send_message_to_agent was held as a likely duplicate, the agent it pointed to."""
+    status = None
+    for message in payload.get("messages") or []:
+        if message.get("role") != "tool":
+            continue
+        try:
+            content = json.loads(message.get("content") or "")
+        except ValueError:
+            continue
+        if content.get("tool") == "send_message_to_agent":
+            status = content.get("result") or {}
+    if isinstance(status, dict) and status.get("status") == "needs_confirmation":
+        existing = status.get("existing_agents") or []
+        return existing[0].get("agent_name") if existing else None
+    return None
+
+
 def respond(policy: str, payload: Dict, keys: Sequence[str], hints: Sequence[str] = ()) -> Dict:
-    """One interaction-agent turn: dispatch once, then end the loop."""
+    """One interaction-agent turn: dispatch once, then end the loop.
+
+    Every policy takes the system's word when a new agent is held as a likely
+    duplicate and resends to the agent it names, which is what the tool asks for.
+    """
     view = parse_payload(payload)
     if view.has_tool_results:  # tools already ran this turn: finish (the eval's stop rule)
+        target = held_for(payload)
+        if target:
+            return _completion("", [_call("send_message_to_agent", 3, agent_name=target, instructions=view.message)])
         return _completion("")
     return POLICIES[policy](view, keys, hints)
 

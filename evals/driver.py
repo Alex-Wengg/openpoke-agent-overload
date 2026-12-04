@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import inspect
 import json
 import logging
 import os
@@ -94,6 +95,7 @@ def point_data(data: Path) -> None:
 
 def write_world(data: Path, world: World) -> None:
     """Replay the world's history through the arm's own storage APIs."""
+    from server.agents.execution_agent.agent import ExecutionAgent
     from server.services.conversation import get_conversation_log, get_working_memory_log
     from server.services.conversation.summarization.state import LogEntry, SummaryState
     from server.services.execution import get_agent_roster, get_execution_agent_logs
@@ -115,15 +117,20 @@ def write_world(data: Path, world: World) -> None:
         conv.record_user_message(ask)
         conv.record_reply("on it")
         if not repeat:
-            roster.add_agent(name)
+            # create agents the way each arm's interaction-agent tool does
+            if "purpose" in inspect.signature(getattr(roster, "ensure", lambda name: None)).parameters:
+                roster.ensure(name, purpose=spec.request)
+            else:
+                roster.add_agent(name)
             created.add(name)
         logs.record_request(name, ask)
-        # same truncation as ExecutionAgent.record_tool_execution (agent.py:119-123)
-        logs.record_action(name, f"Calling {spec.tool} with: {json.dumps(spec.tool_args)[:200]}")
-        logs.record_tool_response(name, spec.tool, json.dumps(spec.tool_result)[:500])
+        # Record through the same methods the execution runtime calls after each tool
+        # and at the end of a run, so each arm stores whatever it stores there.
+        agent = ExecutionAgent(name)
+        agent.record_tool_execution(spec.tool, json.dumps(spec.tool_args), json.dumps(spec.tool_result))
         if spec.trigger and not repeat:
             triggers.create_trigger(agent_name=name, **spec.trigger)
-        logs.record_agent_response(name, spec.response)
+        agent.record_response(spec.response)
         conv.record_agent_message(f"[SUCCESS] {name}: {spec.response}")
         conv.record_reply(spec.relay)
 
