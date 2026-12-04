@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import List, Optional, Dict, Any
 
-from ...services.execution import get_execution_agent_logs
+from ...services.execution import get_agent_roster, get_execution_agent_logs
 from ...logging_config import logger
 
 
@@ -114,6 +114,10 @@ class ExecutionAgent:
     def record_response(self, response: str) -> None:
         """Record agent's response to the log."""
         self._log_store.record_agent_response(self.name, response)
+        try:
+            get_agent_roster().record_answer(self.name, response)
+        except Exception as exc:  # ownership capture must never fail a run
+            logger.warning(f"[{self.name}] failed to record answer facts: {exc}")
 
     # Log tool invocation and results with truncated content for readability
     def record_tool_execution(self, tool_name: str, arguments: str, result: str) -> None:
@@ -121,3 +125,7 @@ class ExecutionAgent:
         self._log_store.record_action(self.name, f"Calling {tool_name} with: {arguments[:200]}")
         # Record the tool response
         self._log_store.record_tool_response(self.name, tool_name, result[:500])
+        try:  # ownership is read from the full arguments and result, before truncation
+            get_agent_roster().record_tool_facts(self.name, tool_name, arguments, result)
+        except Exception as exc:  # ownership capture must never fail a run
+            logger.warning(f"[{self.name}] failed to record tool facts: {exc}")
