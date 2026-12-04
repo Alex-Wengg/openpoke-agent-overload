@@ -29,6 +29,7 @@ _load_env_file()
 
 
 DEFAULT_APP_NAME = "OpenPoke Server"
+DEFAULT_MODEL = os.getenv("OPENPOKE_MODEL", "anthropic/claude-sonnet-4.6")
 DEFAULT_APP_VERSION = "0.3.0"
 
 
@@ -50,12 +51,14 @@ class Settings(BaseModel):
     server_host: str = Field(default=os.getenv("OPENPOKE_HOST", "0.0.0.0"))
     server_port: int = Field(default=_env_int("OPENPOKE_PORT", 8001))
 
-    # LLM model selection
-    interaction_agent_model: str = Field(default="anthropic/claude-sonnet-4")
-    execution_agent_model: str = Field(default="anthropic/claude-sonnet-4")
-    execution_agent_search_model: str = Field(default="anthropic/claude-sonnet-4")
-    summarizer_model: str = Field(default="anthropic/claude-sonnet-4")
-    email_classifier_model: str = Field(default="anthropic/claude-sonnet-4")
+    # LLM model selection. anthropic/claude-sonnet-4 (the old hard-coded default) is
+    # no longer served on OpenRouter; every role can be overridden from the env.
+    interaction_agent_model: str = Field(default=os.getenv("OPENPOKE_INTERACTION_MODEL", DEFAULT_MODEL))
+    execution_agent_model: str = Field(default=os.getenv("OPENPOKE_EXECUTION_MODEL", DEFAULT_MODEL))
+    execution_agent_search_model: str = Field(default=os.getenv("OPENPOKE_SEARCH_MODEL", DEFAULT_MODEL))
+    summarizer_model: str = Field(default=os.getenv("OPENPOKE_SUMMARIZER_MODEL", DEFAULT_MODEL))
+    email_classifier_model: str = Field(default=os.getenv("OPENPOKE_CLASSIFIER_MODEL", DEFAULT_MODEL))
+    llm_base_url: str = Field(default=os.getenv("OPENPOKE_LLM_BASE_URL", "https://openrouter.ai/api/v1"))
 
     # Credentials / integrations
     openrouter_api_key: Optional[str] = Field(default=os.getenv("OPENROUTER_API_KEY"))

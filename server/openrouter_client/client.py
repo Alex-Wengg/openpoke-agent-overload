@@ -53,9 +53,11 @@ async def request_chat_completion(
     system: Optional[str] = None,
     api_key: Optional[str] = None,
     tools: Optional[List[Dict[str, Any]]] = None,
-    base_url: str = OpenRouterBaseURL,
+    base_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Request a chat completion and return the raw JSON payload."""
+
+    base_url = base_url or get_settings().llm_base_url or OpenRouterBaseURL
 
     payload: Dict[str, object] = {
         "model": model,
