@@ -49,6 +49,7 @@ class LiveModel:
         self.max_requests, self.min_interval = max_requests, min_interval
         self.requests = 0
         self.repeat = 0
+        self.used: set = set()  # cassette keys this run needed (recorded or new)
         self._last_sent = 0.0
         self._recorded: Dict[str, Dict] = {}
         self._blocks: Dict[str, List[Dict]] = {}  # tool_use id -> the full Anthropic content of that turn
@@ -72,6 +73,14 @@ class LiveModel:
         for call in (entry["response"]["choices"][0]["message"].get("tool_calls") or []) if blocks else []:
             self._blocks[call["id"]] = blocks
 
+    @staticmethod
+    def prune(cassette: Path, keep: set) -> int:
+        """Rewrite the cassette with only the entries in ``keep``; returns how many were dropped."""
+        lines = cassette.read_text().splitlines() if cassette.exists() else []
+        kept = [line for line in lines if json.loads(line)["key"] in keep]
+        cassette.write_text("".join(line + "\n" for line in kept))
+        return len(lines) - len(kept)
+
     def _record(self, entry: Dict) -> None:
         self._recorded[entry["key"]] = entry
         self._remember_blocks(entry)
@@ -82,6 +91,7 @@ class LiveModel:
     # -- entry point -------------------------------------------------------------
     async def complete(self, payload: Dict) -> Dict:
         key = self.key(payload)
+        self.used.add(key)
         if key in self._recorded:
             return self._recorded[key]["response"]
         if self.replay_only:

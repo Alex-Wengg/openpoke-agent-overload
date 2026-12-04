@@ -341,6 +341,8 @@ def main() -> None:
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
+    if live is not None:  # which recorded responses this arm needed, for run.py --prune
+        out.with_suffix(".used").write_text("".join(k + "\n" for k in sorted(live.used)))
     print(f"{args.arm}: {len(rows)} decisions -> {out}")
 
 

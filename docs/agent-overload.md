@@ -4,8 +4,8 @@
 
 - OpenPoke keeps every execution agent forever and shows the interaction agent (IA) all of them, by bare name, on every call. The IA mostly routes by copying agent names from `[SUCCESS] <agent>: ...` result lines in its history. Once the summarizer folds those lines away, nothing links a person, thread, draft or reminder to the agent that owns it.
 - This fork gives each agent one identity, records what each agent owns from its own tool calls, shows the IA a bounded list with short ownership cards, checks for an existing owner before creating a new agent, and caps how much history an execution agent replays.
-- Live, on Claude Haiku 5.5 inside OpenPoke's own runtime: 126/126 routing decisions right on the fork vs 120/126 upstream (0 cases only upstream got right, 6 only the fork did; McNemar p = 0.031). At 1,000 agents the IA's input drops from 27.9k to 11.8k tokens per decision.
-- What got worse: about 6% more input tokens at 10 agents, where the cards cost more than the shorter list saves.
+- Live, on Claude Haiku 5.5 and Sonnet 4.6 inside OpenPoke's own runtime: across 156 paired decisions the fork never sent work to the wrong agent or created a duplicate; upstream did 6 times, all at 1,000 agents after summarization. Strictly scored (right agent this turn), Haiku got 125/126 on the fork vs 120/126 upstream (McNemar p = 0.125); the fork's one miss was a confirmation question before forwarding, which OpenPoke's own prompt asks for. At 1,000 agents the IA's input drops from 27.9k to 11.9k tokens per decision.
+- What got worse: about 5% more input tokens at 10 agents, where the cards cost more than the shorter list saves.
 - Everything except the live run works with no API key: `make test`, `make eval`, and `make eval-replay` (the recorded live run).
 
 ## 1. Where overload shows up
@@ -50,32 +50,32 @@ Both arms run the same cases through their own real IA runtime. Upstream is a gi
 
 ## 4. Results
 
-**Live, Claude Haiku 5.5**, 126 paired decisions per arm:
+**Live, Claude Haiku 5.5**, 126 paired decisions per arm. "Right" means the request went to the right agent this turn; "harmful" means it went to the wrong agent or created a duplicate.
 
-| History | Agents | Upstream | Fork |
-|---|---|---|---|
-| in window | 10 | 33/33 | 33/33 |
-| in window | 1,000 | 33/33 | 33/33 |
-| summarized | 10 | 29/30 | 30/30 |
-| summarized | 1,000 | 25/30 | 30/30 |
-| **all** | | **120/126** | **126/126** |
+| History | Agents | Upstream right | Fork right | Upstream harmful | Fork harmful |
+|---|---|---|---|---|---|
+| in window | 10 | 33/33 | 33/33 | 0 | 0 |
+| in window | 1,000 | 33/33 | 32/33 | 0 | 0 |
+| summarized | 10 | 29/30 | 30/30 | 0 | 0 |
+| summarized | 1,000 | 25/30 | 30/30 | 5 | 0 |
+| **all** | | **120/126** | **125/126** | **5** | **0** |
 
-0 cases only upstream got right, 6 only the fork did (exact McNemar p = 0.031). Upstream's misses at 1,000 agents were new agents for owners it could no longer find: "Gym reminder routine" instead of `Morning routine`, which owns the reminder, so cancelling it from the new agent fails.
+1 case only upstream got right and 6 only the fork did (exact McNemar p = 0.125 overall, 0.062 for summarized at 1,000 agents), so on the strict metric the difference is suggestive, not significant. Upstream's misses at 1,000 agents were all new agents for owners it could no longer find: "Gym reminder routine" instead of `Morning routine`, which owns the reminder, so cancelling it from the new agent fails. The fork's one miss asked "Ready to forward the UA 1542 receipt to expenses@company.com. Want me to send it?" instead of dispatching, which OpenPoke's prompt requires before forwarding.
 
-**Live, Claude Sonnet 4.6**, summarized history at 1,000 agents, 30 paired: upstream 26/30, fork 29/30 (0 vs 3 discordant, p = 0.25, not significant at this size). The stronger model copes better with 1,000 bare names; upstream's misses were two extra confirmation questions on an explicit "send the weekly report draft" and one new dinner search reused into a look-alike `Park Avenue dinner booking`.
+**Live, Claude Sonnet 4.6**, summarized history at 1,000 agents, 30 paired: upstream 26/30 right with 1 harmful, fork 29/30 with 0 (0 vs 3 discordant, p = 0.25, not significant at this size). The stronger model copes better with 1,000 bare names; upstream's misses were two extra confirmation questions on an explicit "send the weekly report draft" and one new dinner search reused into a look-alike `Park Avenue dinner booking` (the harmful one).
 
 **Cost of the IA's first call**
 
 | Agents | Haiku input tokens / decision (upstream → fork) | Sonnet $ / 100 decisions (upstream → fork) |
 |---|---|---|
-| 10 | 7.5k → 8.0k (+6%) | |
-| 1,000 | 27.9k → 11.8k (−58%) | 10.91 → 4.14 |
+| 10 | 7.5k → 7.9k (+5%) | |
+| 1,000 | 27.9k → 11.9k (−57%) | 10.91 → 4.39 |
 
 **Mock oracle**, summarized history: upstream 21/30 at 10, 200 and 1,000 agents, fork 30/30 at all three. With the result line still in the history, both 33/33.
 
 ## 5. What got worse, and limits
 
-- **Small rosters pay a little more.** Cards add about 6% input at 10 agents. Upstream's list is cheaper until somewhere between 10 and 200 agents.
+- **Small rosters pay a little more.** Cards add about 5% input at 10 agents. Upstream's list is cheaper until somewhere between 10 and 200 agents.
 - **Cards can tempt the model to act itself.** In an early live run the model drafted an email from a card's contact instead of delegating; the prompt now says cards are for choosing an agent. Worth watching in a larger run.
 - **Lexical matching.** Plurals are folded, but nicknames, misspellings and other languages are not handled ("bob" won't find `robert@...`).
 - **The summarizer still drops agent names.** The cards make up for it here; asking the summarizer to keep the owning agent for open items is a natural next step, best judged on a live model.

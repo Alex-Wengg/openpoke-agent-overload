@@ -76,6 +76,9 @@ def run_arm(arm: str, root: Path, args, out: Path, cassette: Path = None) -> Non
     subprocess.run(cmd, check=True, env=env)
 
 
+HARMFUL = {"wrong_reuse", "false_create", "split_identity"}
+
+
 def mcnemar_p(b: int, c: int) -> float:
     """Exact two-sided McNemar p-value for b vs c discordant pairs."""
     n = b + c
@@ -91,9 +94,11 @@ def summarize_live(rows: list, model: str) -> str:
         by_key[(r["repeat"], r["n_agents"], r["condition"], r["case"])][r["arm"]] = r
     pairs = [v for v in by_key.values() if "upstream" in v and "fork" in v]
     lines = [f"Model: {model}. Paired cases (same world, case and repeat on both arms): {len(pairs)}.", "",
+             "Harmful = sent to the wrong agent or created a duplicate (wrong_reuse, false_create, "
+             "split_identity); a confirmation or clarifying question is a miss but not harmful.", "",
              "| history | agents | upstream correct | fork correct | only upstream right | only fork right "
-             "| McNemar p | upstream misses | fork misses |",
-             "|---|---|---|---|---|---|---|---|---|"]
+             "| McNemar p | upstream harmful | fork harmful | upstream misses | fork misses |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
     cells = defaultdict(list)
     for pair in pairs:
         u = pair["upstream"]
@@ -106,8 +111,9 @@ def summarize_live(rows: list, model: str) -> str:
         c = sum(f and not u for u, f in zip(up, fk))
         miss = lambda arm: ", ".join(f"{k} {v}" for k, v in sorted(Counter(
             p[arm]["outcome"] for p in group if p[arm]["outcome"] != "correct").items())) or "-"
+        harm = lambda arm: sum(p[arm]["outcome"] in HARMFUL for p in group)
         lines.append(f"| {condition} | {n} | {sum(up)}/{len(up)} | {sum(fk)}/{len(fk)} | {b} | {c} | "
-                     f"{mcnemar_p(b, c):.3f} | {miss('upstream')} | {miss('fork')} |")
+                     f"{mcnemar_p(b, c):.3f} | {harm('upstream')} | {harm('fork')} | {miss('upstream')} | {miss('fork')} |")
     price = PRICES.get(model.split("/")[-1].replace(".", "-"))
     lines += ["", "| arm | agents | model calls / decision | input tokens / decision | est. $ / 100 decisions |",
               "|---|---|---|---|---|"]
@@ -166,6 +172,8 @@ def main() -> None:
     parser.add_argument("--max-requests", type=int, default=150, help="hard cap on real model calls per arm")
     parser.add_argument("--min-interval", type=float, default=0.0, help="seconds between real calls")
     parser.add_argument("--repeats", type=int, default=1)
+    parser.add_argument("--prune", action="store_true",
+                        help="after a full live or replay run, drop recorded responses no arm needed")
     args = parser.parse_args()
 
     upstream = ensure_upstream()
@@ -178,6 +186,16 @@ def main() -> None:
         out = out_dir / f"{arm}.jsonl"
         run_arm(arm, root, args, out, out_dir / "cassette.jsonl")
         rows += [json.loads(line) for line in out.read_text().splitlines()]
+    if args.live:
+        used_files = [out_dir / f"{arm}.used" for arm in ("upstream", "fork")]
+        if args.prune and all(f.exists() for f in used_files):
+            sys.path.insert(0, str(ROOT / "evals"))
+            from live import LiveModel
+
+            keep = set().union(*(set(f.read_text().split()) for f in used_files))
+            print(f"pruned {LiveModel.prune(out_dir / 'cassette.jsonl', keep)} unused recorded responses")
+        for f in used_files:
+            f.unlink(missing_ok=True)
     table = summarize_live(rows, args.live.split(":", 1)[1]) if args.live else summarize(rows)
     (out_dir / "summary.md").write_text(table + "\n")
     print(table)
