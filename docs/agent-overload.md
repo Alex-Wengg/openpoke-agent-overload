@@ -1,0 +1,112 @@
+# Agent overload in OpenPoke
+
+**Summary**
+
+- OpenPoke keeps every execution agent forever and shows the interaction agent (IA) all of them, by bare name, on every call. The IA mostly routes by copying agent names from `[SUCCESS] <agent>: ...` result lines in its history. Once the summarizer folds those lines away, nothing links a person, thread, draft or reminder to the agent that owns it.
+- This fork gives each agent one identity, records what each agent owns from its own tool calls, shows the IA a bounded list with short ownership cards, checks for an existing owner before creating a new agent, and caps how much history an execution agent replays.
+- Live, on Claude Haiku 5.5 inside OpenPoke's own runtime: 126/126 routing decisions right on the fork vs 120/126 upstream (0 cases only upstream got right, 6 only the fork did; McNemar p = 0.031). At 1,000 agents the IA's input drops from 27.9k to 11.8k tokens per decision.
+- What got worse: about 6% more input tokens at 10 agents, where the cards cost more than the shorter list saves.
+- Everything except the live run works with no API key: `make test`, `make eval`, and `make eval-replay` (the recorded live run).
+
+## 1. Where overload shows up
+
+Line numbers are for upstream `5b5f635`.
+
+| Where | What goes wrong |
+|---|---|
+| **Selection**: `interaction_agent/agent.py:45-58`, `interaction_agent/runtime.py:144-161` | Every agent is listed by bare name, oldest first, after the history, and the block is re-sent on each of up to 8 loop iterations. About 10 tokens per agent, forever. The prompt never says what the list is. |
+| **Summarization**: `conversation/summarization/summarizer.py:90-94`, `prompt_builder.py:29-31,50` | At 110 unsummarized entries, 100 are folded. The summary asks for an "owner" but never the execution agent, and drops completed items even while a draft or reminder is open. After that, the IA has only bare names. |
+| **Identity**: `interaction_agent/tools.py:116-120`, `execution/log_store.py:19-24`, `triggers/store.py:96-102`, `interaction_agent/agent.py:55` | The roster matches exact strings, journals use a slug, triggers use the exact name, and the IA sees names HTML-escaped. `Mom&#x27;s birthday` copied back becomes a second agent; a variant name can't cancel its own reminder. |
+| **Creation pressure**: `interaction_agent/system_prompt.md:15,19`, `tools.py:116-120` | The prompt says to split work "into as much concurrent calls ... as possible" and to reuse agents "even if the agent name is unrelated", and any unseen name silently becomes a permanent agent. |
+| **Reuse cost**: `execution_agent/runtime.py:33`, `interaction_agent/tools.py:122` | `conversation_limit` exists but is never passed, so every run replays the agent's whole journal, and the current instruction appears twice. |
+| **Fan-in** (flagged, not fixed): `execution_agent/batch_manager.py:40-44,100-144` | One process-wide batch: a fast result waits for any slow agent running at the same time, and results from unrelated turns are merged into one message. |
+
+## 2. The fix
+
+| Part | Where | What it does |
+|---|---|---|
+| One identity per agent | `services/execution/roster.py` | Identity is the journal slug, so name variants and HTML-escaped names reach the existing agent. `agents.db` holds identity, activity order, a purpose (the first instruction, never rewritten, so it can't drift) and ownership facts. `roster.json` stays an upstream-compatible mirror, written atomically; names only it knows are imported on load, and an unreadable file is quarantined instead of resetting the roster to `[]`. |
+| Ownership facts | `services/execution/facts.py`, `execution_agent/agent.py` | Recorded where the runtime already logs every tool call and final answer, from the full arguments and results: drafts (open on create, closed on send or delete), threads and contacts written to, contacts and threads the agent reported. Reminders are read live from the trigger store. No model calls. |
+| Bounded agent list with cards | `interaction_agent/directory.py` | Agents matching the incoming message (rare terms weigh more), then agents owning an open draft or active reminder, then the most recently active, up to 100. Matched and open-item agents carry a short card; the rest stay bare names, so a small roster renders like upstream. An old agent comes back as soon as the user mentions its person, thread or reminder. |
+| Duplicate check before creating | `interaction_agent/tools.py` | A new name is held if an existing agent already acted on a draft, thread or contact in the request, or has a near-identical name. The tool returns `needs_confirmation` with the candidates and creates nothing. Held at most once per name per turn; `create_new` is parsed strictly (`"false"` is false). |
+| Prompt | `interaction_agent/system_prompt.md` | Explains the list and cards; route follow-ups to the owner; cards are for choosing an agent, not for acting on; no more "split as much as possible". |
+| Capped execution memory | `execution_agent/agent.py`, `runtime.py` | Replays the last 10 requests (`OPENPOKE_EXECUTION_HISTORY_REQUESTS`) plus an "Open items" block, so the IDs a capped history drops stay visible. Each request is logged once, where the run starts, which also logs runs fired by reminders. |
+
+Why this shape:
+
+- **No embeddings, search tool or LLM-written summaries.** Follow-ups turn on exact things (this draft, this thread, this reminder) that the system already records when agents use tools. Recording them is free and deterministic, the cards say why an agent is shown, and nothing on the IA's hot path waits on another model or network call.
+- **A check at creation, not a search step before every dispatch.** Duplicates form at the moment a new name is invented, so that is where the check runs. It returns candidates and never merges anything on its own, because a wrong merge corrupts an agent's memory while a false flag costs one extra round trip.
+
+## 3. How it was tested
+
+**Tests.** `make test` runs 45 tests with no network (a scripted fake model, fake Gmail, every data store in a temp dir) in under a second. They cover identity and migration, ownership facts, the bounded list and cards, the duplicate check, the memory cap, the smaller fixes below, and a full IA, execution agent, IA round trip. Run against upstream, 20 of the 31 tests that can load there fail (two files import modules upstream doesn't have).
+
+**Routing eval** (`evals/`). Deterministic worlds of 10, 200 and 1,000 agents: 8 agents the cases refer to (two Sams, agents whose names don't mention the person or reminder they own, an apostrophe in a name, open drafts, active reminders), look-alike agents from 200 up, and filler. Each world is written through the arm's own storage APIs and the same recording methods the runtime calls. Two history conditions: the owner's result line is still in the raw history, or it was folded into the summary. 11 scenarios in three phrasings each; every one needs an agent to act (reply, cancel, move, forward, send), so a turn that ends without a dispatch counts as a miss.
+
+Both arms run the same cases through their own real IA runtime. Upstream is a git worktree pinned at `5b5f635`, not a flag in the fork. Only the model is swapped, at the HTTP layer where the client would reach OpenRouter; execution agents never run, their dispatch is captured. Every turn stops the same way on both arms: after a dispatch is submitted, or after four model calls.
+
+- **Mock models** (no key): an oracle that routes on whatever evidence is visible in the prompt (was the right agent findable at all?), plus name matching, history copying, most-recent and always-new as floors.
+- **Live**: one real model for both arms, every response recorded so `make eval-replay` reproduces the numbers with no key.
+
+## 4. Results
+
+**Live, Claude Haiku 5.5**, 126 paired decisions per arm:
+
+| History | Agents | Upstream | Fork |
+|---|---|---|---|
+| in window | 10 | 33/33 | 33/33 |
+| in window | 1,000 | 33/33 | 33/33 |
+| summarized | 10 | 29/30 | 30/30 |
+| summarized | 1,000 | 25/30 | 30/30 |
+| **all** | | **120/126** | **126/126** |
+
+0 cases only upstream got right, 6 only the fork did (exact McNemar p = 0.031). Upstream's misses at 1,000 agents were new agents for owners it could no longer find: "Gym reminder routine" instead of `Morning routine`, which owns the reminder, so cancelling it from the new agent fails.
+
+**Live, Claude Sonnet 4.6**, summarized history at 1,000 agents, 30 paired: upstream 26/30, fork 29/30 (0 vs 3 discordant, p = 0.25, not significant at this size). The stronger model copes better with 1,000 bare names; upstream's misses were two extra confirmation questions on an explicit "send the weekly report draft" and one new dinner search reused into a look-alike `Park Avenue dinner booking`.
+
+**Cost of the IA's first call**
+
+| Agents | Haiku input tokens / decision (upstream → fork) | Sonnet $ / 100 decisions (upstream → fork) |
+|---|---|---|
+| 10 | 7.5k → 8.0k (+6%) | |
+| 1,000 | 27.9k → 11.8k (−58%) | 10.91 → 4.14 |
+
+**Mock oracle**, summarized history: upstream 21/30 at 10, 200 and 1,000 agents, fork 30/30 at all three. With the result line still in the history, both 33/33.
+
+## 5. What got worse, and limits
+
+- **Small rosters pay a little more.** Cards add about 6% input at 10 agents. Upstream's list is cheaper until somewhere between 10 and 200 agents.
+- **Cards can tempt the model to act itself.** In an early live run the model drafted an email from a card's contact instead of delegating; the prompt now says cards are for choosing an agent. Worth watching in a larger run.
+- **Lexical matching.** Plurals are folded, but nicknames, misspellings and other languages are not handled ("bob" won't find `robert@...`).
+- **The summarizer still drops agent names.** The cards make up for it here; asking the summarizer to keep the owning agent for open items is a natural next step, best judged on a live model.
+- **Small, synthetic eval.** 11 scenarios in 3 phrasings, one model run each; the Sonnet difference is not significant at n = 30. Worlds are generated, not grown from real use.
+
+## 6. Other problems found
+
+Fixed, each with a test:
+
+- **Retired default model.** Every role was hard-coded to `anthropic/claude-sonnet-4`, which OpenRouter no longer serves, so a fresh install fails on every call. Default is now `anthropic/claude-sonnet-4.6`, and each role and the base URL can be set from the environment.
+- **`wait` leaked text.** The loop asked the model again after a wait-only turn and showed whatever came next.
+- **Gmail watcher looked back 10 months.** `newer_than:10m` means months in Gmail search; it now asks for `after:<epoch seconds>`.
+- **Phantom tool.** The prompt told the IA to use `reacttomessage`, which OpenPoke never defines.
+- **`roster.json`** was opened for writing before the lock was taken, and a parse error reset the roster to `[]`.
+- **Duplicated instruction and unlogged reminder runs** (see capped execution memory).
+
+Flagged, not fixed:
+
+- **Open on the LAN.** The server binds `0.0.0.0` with CORS `*` and no auth, while holding Gmail access. A fix needs a token or a localhost bind plus matching changes in the six Next.js proxy routes.
+- **Sends are gated by prompt text only.** "Show drafts before sending" is an instruction, not a check; email text reaches agents that can reply and forward. A code-level approval (a pending action approved on a user turn) is the fix.
+- **Fan-in.** One global result batch and no serialization of IA turns from user messages, agent results, reminders and the watcher.
+- **Smaller:** the Gmail account is forgotten on restart; the scheduler overwrites an agent's edit to its own reminder made during that reminder's run; DST is wrong for recurring reminders created in UTC+0 zones; the log formatter drops every `extra=` field.
+
+## 7. Reproduce
+
+```bash
+make setup          # Python 3.11 venv with pinned dev dependencies
+make test           # 45 tests, no network
+make eval           # mock routing eval, both arms, ~1 min, no key
+make eval-replay    # the recorded live runs, no key
+ANTHROPIC_API_KEY=... python evals/run.py --live anthropic:claude-haiku-5-5 --sizes 10,1000
+```
+
+`make eval` creates the pinned upstream worktree under `.arms/` on first use. Live runs read `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY` from the environment or `.env`, cap real requests per arm (`--max-requests`), and write to `evals/results/live/<model>/`.

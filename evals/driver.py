@@ -340,7 +340,7 @@ def main() -> None:
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    out.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
     print(f"{args.arm}: {len(rows)} decisions -> {out}")
 
 
