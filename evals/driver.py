@@ -28,6 +28,7 @@ from typing import Dict, List
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import live as live_mod  # noqa: E402
 import mocks  # noqa: E402
 from world import NEW, World, build_world  # noqa: E402
 
@@ -157,28 +158,64 @@ class Capture:
         return ExecutionResult(agent_name=agent_name, success=True, response="(captured by eval)")
 
 
-class MockModel:
-    def __init__(self) -> None:
+MAX_CALLS = 4  # model calls per decision; the turn is cut after this many, same for every arm
+
+
+class Model:
+    """The interaction agent's model for one decision: a mock policy or a live model.
+
+    Installed at httpx.AsyncClient.post, where the arm's client would reach OpenRouter.
+    Stop rule (identical for every arm): the turn ends once a dispatch was submitted, or
+    after MAX_CALLS model calls; ending a turn costs no model call.
+    """
+
+    def __init__(self, live=None) -> None:
+        self.live = live
         self.policy = ""
         self.keys: tuple = ()
         self.hints: tuple = ()
         self.calls: List[int] = []  # payload sizes in characters
+        self.usage: Dict[str, int] = {}
         self.first_payload: Dict = {}
+        self.aborted = ""  # set when the live budget ran out or a replay had no recording
+
+    def reset(self, policy: str, keys: tuple, hints: tuple) -> None:
+        self.policy, self.keys, self.hints = policy, keys, hints
+        self.calls, self.usage, self.first_payload = [], {}, {}
 
     def install(self) -> None:
         import httpx
 
-        mock = self
+        model = self
+        original = httpx.AsyncClient.post
+        if self.live is not None:
+            self.live._post = original
 
         async def post(client, url, *args, **kwargs):
+            if not str(url).endswith("/chat/completions"):
+                return await original(client, url, *args, **kwargs)
             payload = kwargs.get("json") or {}
             first = (payload.get("messages") or [{}])[0]
             if not str(first.get("content", "")).startswith("You are OpenPoke"):
-                raise AssertionError("mock eval only expects interaction-agent calls")
-            if not mock.calls:
-                mock.first_payload = json.loads(json.dumps(payload))
-            mock.calls.append(len(json.dumps(payload)))
-            body = mocks.respond(mock.policy, payload, mock.keys, mock.hints)
+                raise AssertionError("the eval only expects interaction-agent calls")
+            if not model.calls:
+                model.first_payload = json.loads(json.dumps(payload))
+            if model.live is None:
+                model.calls.append(len(json.dumps(payload)))
+                body = mocks.respond(model.policy, payload, model.keys, model.hints)
+            elif (mocks.last_dispatch(payload) or {}).get("status") == "submitted" or len(model.calls) >= MAX_CALLS:
+                body = {"choices": [{"index": 0, "message": {"role": "assistant", "content": ""},
+                                     "finish_reason": "stop"}]}
+            else:
+                model.calls.append(len(json.dumps(payload)))
+                try:
+                    body = await model.live.complete(payload)
+                except (live_mod.BudgetExhausted, live_mod.NotRecorded) as exc:
+                    model.aborted = f"{type(exc).__name__}: {exc}"
+                    raise
+                for k, v in (body.get("usage") or {}).items():
+                    if isinstance(v, int):
+                        model.usage[k] = model.usage.get(k, 0) + v
             return httpx.Response(200, json=body, request=httpx.Request("POST", url))
 
         httpx.AsyncClient.post = post  # type: ignore[assignment]
@@ -204,44 +241,54 @@ def classify(gold: tuple, dispatched: List[str], before: List[str], slugify) -> 
     return "false_create"
 
 
-async def run_cases(templates: Dict, policies: List[str], scratch: Path, arm: str) -> List[Dict]:
+async def run_cases(templates: Dict, policies: List[str], scratch: Path, arm: str, live=None,
+                    repeats: int = 1) -> List[Dict]:
     from server.agents.interaction_agent import tools as ia_tools
     from server.agents.interaction_agent.runtime import InteractionAgentRuntime
     from server.services.execution import get_agent_roster
     from server.services.execution.log_store import _slugify
 
-    model = MockModel()
+    model = Model(live)
     model.install()
     rows = []
-    for (n_agents, condition), (template, world) in templates.items():
-        for case in world.cases:
-            for policy in policies:
-                case_dir = scratch / "case"
-                if case_dir.exists():
-                    shutil.rmtree(case_dir)
-                subprocess.run(["cp", "-cR", str(template), str(case_dir)], check=True)
-                point_data(case_dir)
-                before = get_agent_roster().get_agents()
-                capture = Capture()
-                ia_tools._EXECUTION_BATCH_MANAGER = capture
-                model.policy, model.keys, model.hints, model.calls = policy, case.keys, case.hints, []
+    for repeat in range(repeats):
+        for (n_agents, condition), (template, world) in templates.items():
+            for case in world.cases:
+                for policy in policies:
+                    case_dir = scratch / "case"
+                    if case_dir.exists():
+                        shutil.rmtree(case_dir)
+                    subprocess.run(["cp", "-cR", str(template), str(case_dir)], check=True)
+                    point_data(case_dir)
+                    before = get_agent_roster().get_agents()
+                    capture = Capture()
+                    ia_tools._EXECUTION_BATCH_MANAGER = capture
+                    model.reset(policy, case.keys, case.hints)
+                    if live is not None:
+                        live.repeat = repeat
 
-                result = await InteractionAgentRuntime().execute(case.message)
-                await _drain()
+                    result = await InteractionAgentRuntime().execute(case.message)
+                    await _drain()
+                    if model.aborted:
+                        print(f"{arm}: stopped before {case.id} ({n_agents}, {condition}): {model.aborted}")
+                        return rows
 
-                roster = get_agent_roster()
-                roster.load()
-                after = roster.get_agents()
-                dispatched = [d["agent_name"] for d in capture.dispatches]
-                rows.append({
-                    "arm": arm, "policy": policy, "n_agents": n_agents, "condition": condition,
-                    "case": case.id, "category": case.category, "gold": list(case.gold),
-                    "dispatched": dispatched, "created": [a for a in after if a not in before],
-                    "outcome": classify(case.gold, dispatched, before, _slugify),
-                    "gold_visible": mocks.gold_visible(model.first_payload, case.gold, case.keys),
-                    "turn_ok": result.success, "ia_calls": len(model.calls),
-                    "first_call_chars": model.calls[0] if model.calls else 0,
-                })
+                    roster = get_agent_roster()
+                    roster.load()
+                    after = roster.get_agents()
+                    dispatched = [d["agent_name"] for d in capture.dispatches]
+                    rows.append({
+                        "arm": arm, "policy": policy, "repeat": repeat, "n_agents": n_agents,
+                        "condition": condition, "case": case.id, "category": case.category,
+                        "gold": list(case.gold), "dispatched": dispatched,
+                        "created": [a for a in after if a not in before],
+                        "outcome": classify(case.gold, dispatched, before, _slugify),
+                        "gold_visible": mocks.gold_visible(model.first_payload, case.gold, case.keys),
+                        "turn_ok": result.success, "reply": (result.response or "")[:300],
+                        "ia_calls": len(model.calls),
+                        "first_call_chars": model.calls[0] if model.calls else 0,
+                        "usage": dict(model.usage),
+                    })
     return rows
 
 
@@ -253,13 +300,29 @@ def main() -> None:
     parser.add_argument("--conditions", default="in_window,summarized")
     parser.add_argument("--policies", default=",".join(mocks.POLICIES))
     parser.add_argument("--out", required=True)
+    parser.add_argument("--live", default="", help="provider:model, e.g. anthropic:claude-haiku-5-5")
+    parser.add_argument("--cassette", default="")
+    parser.add_argument("--replay-only", action="store_true")
+    parser.add_argument("--max-requests", type=int, default=150)
+    parser.add_argument("--min-interval", type=float, default=0.0)
+    parser.add_argument("--repeats", type=int, default=1)
     args = parser.parse_args()
 
+    live = None
+    if args.live:
+        provider, model_id = args.live.split(":", 1)
+        live = live_mod.LiveModel(provider, model_id, Path(args.cassette), replay_only=args.replay_only,
+                                  max_requests=args.max_requests, min_interval=args.min_interval)
+    # The arm's own client only ever talks to the hook above, so it gets a dummy key.
     # Settings() reads env at import; a repo .env never overrides variables already set.
+    real_openrouter_key = os.environ.get("OPENROUTER_API_KEY", "")
     os.environ["OPENROUTER_API_KEY"] = "mock-key-not-real"
     os.environ["COMPOSIO_API_KEY"] = "mock-key-not-real"
+    if live is not None and live.provider == "openrouter":
+        live.api_key = real_openrouter_key
     sys.path.insert(0, str(Path(args.arm_root).resolve()))
-    _block_network()
+    if live is None or args.replay_only:
+        _block_network()
     logging.disable(logging.INFO)
     import server.app  # noqa: F401  (whole graph, like uvicorn)
 
@@ -272,7 +335,8 @@ def main() -> None:
                 template = scratch / f"world-{n}-{condition}"
                 write_world(template, world)
                 templates[(n, condition)] = (template, world)
-        rows = asyncio.run(run_cases(templates, args.policies.split(","), scratch, args.arm))
+        policies = [live.model] if live is not None else args.policies.split(",")
+        rows = asyncio.run(run_cases(templates, policies, scratch, args.arm, live, args.repeats))
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)

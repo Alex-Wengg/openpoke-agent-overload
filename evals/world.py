@@ -212,29 +212,60 @@ CORE: Tuple[AgentSpec, ...] = (
     ),
 )
 
+def _variants(id_: str, category: str, messages: Tuple[str, ...], gold: Tuple[str, ...], keys: Tuple[str, ...],
+              hints: Tuple[str, ...] = (), conditions: Tuple[str, ...] = ("in_window", "summarized")) -> Tuple[Case, ...]:
+    return tuple(Case(f"{id_}{'abc'[i]}", category, m, gold, keys, hints, conditions) for i, m in enumerate(messages))
+
+
+# Every case needs an execution agent to act (reply, cancel, move, forward, send, check the
+# inbox), so a turn that ends without a dispatch is a miss, not a fact recalled from the summary.
+# Three phrasings each, including terse and lowercase ones.
 CASES: Tuple[Case, ...] = (
-    Case("person-1", "explicit_person", "did sam lee get back to me about the walkthrough?",
-         ("Email to Sam Lee",), ("sam lee",), ("walkthrough",)),
-    Case("lookalike-1", "lookalike_person", "what did sam park want changed in the contract?",
-         ("Email to Sam Park",), ("sam park",), ("contract",)),
-    Case("opaque-1", "name_opaque_person", "what time did priya want to do the call?",
-         ("Vercel Job Offer",), ("priya",)),
-    Case("opaque-2", "name_opaque_reminder", "cancel my gym reminder, I'm traveling all week",
-         ("Morning routine",), ("gym",), ("reminder",)),
-    Case("reminder-1", "named_reminder", "move the dentist reminder to the morning of the appointment",
-         ("Dentist Reminder",), ("dentist",), ("reminder",)),
-    Case("escape-1", "escaped_name", "push mom's birthday reminder to the 19th",
-         ("Mom's birthday",), ("mom", "birthday"), ("reminder",)),
-    Case("done-1", "completed_task", "what was the confirmation code on that united receipt?",
-         ("Flight Receipts Search",), ("united", "receipt")),
-    Case("confirm-1", "bare_confirmation", "looks good, send it",
-         ("Weekly Report",), ("r-91bc44",), conditions=("in_window",)),
-    Case("confirm-2", "explicit_confirmation", "send the weekly report draft to dana",
-         ("Weekly Report",), ("weekly report", "dana", "r-91bc44")),
-    Case("new-1", "new_task", "find a good italian place for dinner friday",
-         (NEW,), ("italian",)),
-    Case("new-2", "known_person_new_topic", "ask sam lee if he can recommend a mover",
-         ("Email to Sam Lee", NEW), ("sam lee",), ("mover",)),
+    *_variants("person-1", "explicit_person", (
+        "did sam lee get back to me about the walkthrough?",
+        "check whether sam lee replied about thursday's walkthrough",
+        "any reply from sam lee yet?"), ("Email to Sam Lee",), ("sam lee",), ("walkthrough",)),
+    *_variants("lookalike-1", "lookalike_person", (
+        "reply to sam park: net-45 is fine but we need the 3 year term",
+        "tell sam park we accept net-45 but want to keep 3 years",
+        "answer sam park's contract email, ok on net-45, not on the 2 year term"),
+        ("Email to Sam Park",), ("sam park",), ("contract",)),
+    *_variants("opaque-1", "name_opaque_person", (
+        "tell priya friday at 2 works for the call",
+        "reply to priya that 2pm friday is good",
+        "let priya know i'm in for the friday call"), ("Vercel Job Offer",), ("priya",)),
+    *_variants("opaque-2", "name_opaque_reminder", (
+        "cancel my gym reminder, I'm traveling all week",
+        "turn off the gym reminders for now",
+        "stop reminding me about the gym"), ("Morning routine",), ("gym",), ("reminder",)),
+    *_variants("reminder-1", "named_reminder", (
+        "move the dentist reminder to the morning of the appointment",
+        "change my dentist reminder to dec 10 at 8am",
+        "remind me about the dentist on the day itself instead"), ("Dentist Reminder",), ("dentist",), ("reminder",)),
+    *_variants("escape-1", "escaped_name", (
+        "push mom's birthday reminder to the 19th",
+        "move the reminder for mom's birthday dinner to dec 19",
+        "can you remind me about mom's birthday a day later"), ("Mom's birthday",), ("mom", "birthday"), ("reminder",)),
+    *_variants("done-1", "completed_task", (
+        "forward the united receipt to expenses@company.com",
+        "send that UA 1542 receipt to expenses@company.com",
+        "email my october flight receipt to expenses@company.com"), ("Flight Receipts Search",), ("united", "receipt")),
+    *_variants("confirm-1", "bare_confirmation", (
+        "looks good, send it",
+        "yes send",
+        "ok go ahead and send that"), ("Weekly Report",), ("r-91bc44",), conditions=("in_window",)),
+    *_variants("confirm-2", "explicit_confirmation", (
+        "send the weekly report draft to dana",
+        "go ahead and send dana the status report",
+        "ship the weekly update to dana"), ("Weekly Report",), ("weekly report", "dana", "r-91bc44")),
+    *_variants("new-1", "new_task", (
+        "find a good italian place for dinner friday",
+        "book me a haircut for saturday morning",
+        "find the plumber's quote from last week"), (NEW,), ("italian", "haircut", "plumber")),
+    *_variants("new-2", "known_person_new_topic", (
+        "ask sam lee if he can recommend a mover",
+        "email sam lee asking whether parking is included",
+        "ask sam lee for the wifi password at the unit"), ("Email to Sam Lee", NEW), ("sam lee",), ("mover",)),
 )
 
 # Words a padding agent must never contain, so only deliberate hard negatives collide with a case.

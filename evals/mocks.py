@@ -190,8 +190,8 @@ POLICIES: Dict[str, Callable[..., Dict]] = {
 }
 
 
-def held_for(payload: Dict) -> Optional[str]:
-    """If the last send_message_to_agent was held as a likely duplicate, the agent it pointed to."""
+def last_dispatch(payload: Dict) -> Optional[Dict]:
+    """Result of the most recent send_message_to_agent call in this turn, if any."""
     status = None
     for message in payload.get("messages") or []:
         if message.get("role") != "tool":
@@ -200,9 +200,16 @@ def held_for(payload: Dict) -> Optional[str]:
             content = json.loads(message.get("content") or "")
         except ValueError:
             continue
-        if content.get("tool") == "send_message_to_agent":
-            status = content.get("result") or {}
-    if isinstance(status, dict) and status.get("status") == "needs_confirmation":
+        if isinstance(content, dict) and content.get("tool") == "send_message_to_agent":
+            result = content.get("result") or content.get("error") or {}
+            status = result if isinstance(result, dict) else {"status": "error"}
+    return status
+
+
+def held_for(payload: Dict) -> Optional[str]:
+    """If the last send_message_to_agent was held as a likely duplicate, the agent it pointed to."""
+    status = last_dispatch(payload)
+    if status and status.get("status") == "needs_confirmation":
         existing = status.get("existing_agents") or []
         return existing[0].get("agent_name") if existing else None
     return None
