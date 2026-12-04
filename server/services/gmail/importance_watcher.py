@@ -115,7 +115,9 @@ class ImportantEmailWatcher:
             logger.debug("Gmail not connected; skipping importance poll")
             return
 
-        query = f"label:INBOX newer_than:{self._lookback_minutes}m"
+        # Gmail's newer_than: has no minutes unit ("10m" is 10 months); after: takes epoch seconds
+        lookback_start = poll_started_at - timedelta(minutes=self._lookback_minutes)
+        query = f"label:INBOX after:{int(lookback_start.timestamp())}"
         arguments = {
             "query": query,
             "include_payload": True,

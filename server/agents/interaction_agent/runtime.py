@@ -39,6 +39,7 @@ class _LoopSummary:
     user_messages: List[str] = field(default_factory=list)
     tool_names: List[str] = field(default_factory=list)
     execution_agents: Set[str] = field(default_factory=set)
+    waited: bool = False
 
 
 class InteractionAgentRuntime:
@@ -189,6 +190,11 @@ class InteractionAgentRuntime:
                     "content": self._format_tool_result(tool_call, result),
                 }
                 messages.append(tool_message)
+
+            # wait means "say nothing this turn": end the loop instead of asking again
+            if all(tool_call.name == "wait" for tool_call in parsed_tool_calls):
+                summary.waited = True
+                break
         else:
             raise RuntimeError("Reached tool iteration limit without final response")
 
@@ -407,5 +413,8 @@ class InteractionAgentRuntime:
 
         if summary.user_messages:
             return summary.user_messages[-1]
+
+        if summary.waited:  # text written next to a wait is reasoning, not a reply
+            return ""
 
         return summary.last_assistant_text
