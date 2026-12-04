@@ -25,7 +25,7 @@ from typing import Dict, List, Sequence, Tuple
 
 from ...config import get_settings
 from ...services.execution import get_agent_roster
-from ...services.execution.facts import Fact, from_text
+from ...services.execution.facts import Fact, describe as _describe, describe_reminder as _reminder, from_text
 from ...services.execution.roster import AgentRecord, agent_key
 from ...services.triggers import get_trigger_service
 
@@ -60,22 +60,6 @@ def _attr(name: str) -> str:
     # Escape only what would break the attribute. Apostrophes stay as written,
     # so the name the model copies back is the agent's real name.
     return escape(name, quote=False).replace('"', "&quot;")
-
-
-def _describe(fact: Fact) -> str:
-    if fact.kind == "draft":
-        return f"{fact.status} draft {fact.value}" + (f" {fact.label}" if fact.label else "")
-    if fact.kind == "thread":
-        return f"thread {fact.value}" + (f" · {fact.label}" if fact.label else "")
-    return fact.value
-
-
-def _reminder(trigger) -> str:
-    # stored rules look like "DTSTART:...\nRRULE:FREQ=WEEKLY;BYDAY=MO"; the RRULE line is what matters
-    rule = (trigger.recurrence_rule or "").split("RRULE:")[-1].strip().splitlines()
-    rule = rule[0].replace("FREQ=", "") if rule else ""
-    when = f"repeats {rule}" if rule else f"next {(trigger.next_trigger or '')[:16]}"
-    return f"reminder {trigger.id}: {trigger.payload[:60]} ({when})"
 
 
 def _active_reminders(records: Sequence[AgentRecord]) -> Dict[str, List[str]]:

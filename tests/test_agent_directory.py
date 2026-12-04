@@ -132,5 +132,4 @@ async def test_escaped_name_from_the_model_reaches_the_real_agent(isolated_data,
     assert result.success
     assert captured_dispatches == [("Mom's birthday", "push the reminder to the 19th")]
     assert get_agent_roster().get_agents() == ["Mom's birthday"]
-    tags = [tag for tag, _, _ in get_execution_agent_logs().iter_entries("Mom's birthday")]
-    assert tags == ["agent_request"]
+    assert "mom-x27-s-birthday" not in get_execution_agent_logs().list_agents()  # upstream's stray journal

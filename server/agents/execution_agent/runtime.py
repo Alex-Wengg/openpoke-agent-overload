@@ -30,7 +30,7 @@ class ExecutionAgentRuntime:
     # Initialize execution agent runtime with settings, tools, and agent instance
     def __init__(self, agent_name: str):
         settings = get_settings()
-        self.agent = ExecutionAgent(agent_name)
+        self.agent = ExecutionAgent(agent_name, conversation_limit=settings.execution_history_requests)
         self.api_key = settings.openrouter_api_key
         self.model = settings.execution_agent_model
         self.tool_registry = get_tool_registry(agent_name=agent_name)
@@ -43,8 +43,11 @@ class ExecutionAgentRuntime:
     async def execute(self, instructions: str) -> ExecutionResult:
         """Execute the agent with given instructions."""
         try:
-            # Build system prompt with history
+            # Build system prompt with history, then log this run's request: the
+            # instruction is sent once, as the user message, not also as history.
+            # Runs fired by triggers are logged here too.
             system_prompt = self.agent.build_system_prompt_with_history()
+            self.agent.record_request(instructions)
 
             # Start conversation with the instruction
             messages = [{"role": "user", "content": instructions}]

@@ -8,7 +8,7 @@ from typing import Any, Optional
 
 from ...logging_config import logger
 from ...services.conversation import get_conversation_log
-from ...services.execution import get_agent_roster, get_execution_agent_logs
+from ...services.execution import get_agent_roster
 from ...services.execution.roster import agent_key
 from ..execution_agent.batch_manager import ExecutionBatchManager
 from .directory import owner_candidates
@@ -168,8 +168,6 @@ def send_message_to_agent(agent_name: str, instructions: str, create_new: Any = 
                     },
                 )
         canonical, _ = roster.ensure(agent_name, purpose=instructions)
-
-    get_execution_agent_logs().record_request(canonical, instructions)
 
     action = "Created" if is_new else "Reused"
     logger.info(f"{action} agent: {canonical}")

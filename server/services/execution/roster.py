@@ -264,6 +264,15 @@ class AgentRoster:
             out.setdefault(r["name"], []).append(Fact(r["kind"], r["value"], r["label"], r["status"], r["source"]))
         return out
 
+    def facts_for(self, agent_name: str) -> List[Fact]:
+        """One agent's facts, newest first."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT kind, value, label, status, source FROM agent_facts WHERE key = ? ORDER BY seq DESC",
+                (agent_key(agent_name),),
+            ).fetchall()
+        return [Fact(r["kind"], r["value"], r["label"], r["status"], r["source"]) for r in rows]
+
     def owners(self, kind: str, value: str) -> List[str]:
         """Agents that acted on this draft, thread or contact (written, not just seen)."""
         with self._lock, self._connect() as conn:

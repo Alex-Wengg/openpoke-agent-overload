@@ -51,16 +51,20 @@ async def test_agent_directory_is_bounded(isolated_data, fake_llm, fresh_batch_m
     print(f"\nn_agents={n_agents} first_call_prompt_chars={ia_calls[0].prompt_chars}")
 
 
-async def test_execution_agent_history_is_unbounded(isolated_data):
+async def test_execution_agent_history_is_bounded(isolated_data, settings):
+    # upstream never passed conversation_limit, so every past request was replayed forever
+    from server.agents.execution_agent.runtime import ExecutionAgentRuntime
+
     logs = get_execution_agent_logs()
     name = "Flight follow-up"
     sizes = []
     for i in range(30):
         logs.record_request(name, f"check flight UA{i} status and tell me the gate")
         logs.record_agent_response(name, f"UA{i} departs from gate B{i} at 17:{i:02d}")
-        sizes.append(len(ExecutionAgent(name).build_system_prompt_with_history()))
-    # conversation_limit defaults to None, so every past request is replayed
-    assert sizes == sorted(sizes) and sizes[-1] - sizes[0] > 29 * 100
+        sizes.append(len(ExecutionAgentRuntime(name).agent.build_system_prompt_with_history()))
+    limit = settings.execution_history_requests
+    assert sizes[limit - 1] < sizes[limit + 5]  # grows until the cap...
+    assert max(sizes[limit + 5:]) - min(sizes[limit + 5:]) < 20  # ...then stays flat
 
 
 async def test_gmail_actions_are_logged_under_a_phantom_agent(isolated_data, fake_gmail):

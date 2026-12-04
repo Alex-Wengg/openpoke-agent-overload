@@ -82,6 +82,24 @@ def from_tool_call(tool: str, arguments: str, result: str) -> List[Fact]:
     return facts
 
 
+def describe(fact: Fact) -> str:
+    """One-line description of a fact, as shown to models."""
+    if fact.kind == "draft":
+        return f"{fact.status} draft {fact.value}" + (f" {fact.label}" if fact.label else "")
+    if fact.kind == "thread":
+        return f"thread {fact.value}" + (f" · {fact.label}" if fact.label else "")
+    return fact.value
+
+
+def describe_reminder(trigger) -> str:
+    """One-line description of an active trigger (a TriggerRecord)."""
+    # stored rules look like "DTSTART:...\nRRULE:FREQ=WEEKLY;BYDAY=MO"; the RRULE line is what matters
+    rule = (trigger.recurrence_rule or "").split("RRULE:")[-1].strip().splitlines()
+    rule = rule[0].replace("FREQ=", "") if rule else ""
+    when = f"repeats {rule}" if rule else f"next {(trigger.next_trigger or '')[:16]}"
+    return f"reminder {trigger.id}: {trigger.payload[:60]} ({when})"
+
+
 def from_text(text: str) -> List[Fact]:
     """Contacts and Gmail thread/message ids an agent named in its answer."""
     facts = [Fact("contact", email.lower(), source="seen") for email in _EMAIL.findall(text or "")]
@@ -89,4 +107,4 @@ def from_text(text: str) -> List[Fact]:
     return list(dict.fromkeys(facts))
 
 
-__all__ = ["Fact", "from_text", "from_tool_call"]
+__all__ = ["Fact", "describe", "describe_reminder", "from_text", "from_tool_call"]
