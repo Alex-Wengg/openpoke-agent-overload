@@ -2,7 +2,7 @@
 PYTHON ?= $(shell command -v python3.11 || command -v python3.12 || command -v python3.13 || command -v python3.10 || echo python3)
 PY := .venv/bin/python
 
-.PHONY: setup test eval eval-replay
+.PHONY: setup test eval eval-ablation eval-replay
 
 setup:  ## Python 3.10+ venv with the server and dev/eval dependencies
 	$(PYTHON) -m venv .venv
@@ -14,6 +14,19 @@ test:  ## unit and integration tests, no network
 eval:  ## mock-model routing eval, upstream vs fork, no key
 	$(PY) evals/run.py
 
-eval-replay:  ## the recorded live runs, no key
+NO_CARDS := OPENPOKE_AGENT_DIRECTORY_OPEN_CARDS=0,OPENPOKE_AGENT_DIRECTORY_MATCHES=0
+ALL_NAMES := OPENPOKE_AGENT_DIRECTORY_LIMIT=100000
+NO_CHECK := OPENPOKE_AGENT_OWNER_CHECK=0
+
+eval-ablation:  ## mock eval with one part of the fork switched off at a time, no key
+	$(PY) evals/run.py --policies oracle,name_match --variant ablation-no-cards --fork-env $(NO_CARDS)
+	$(PY) evals/run.py --policies oracle,name_match --variant ablation-all-names --fork-env $(ALL_NAMES)
+	$(PY) evals/run.py --policies oracle,name_match --variant ablation-no-check --fork-env $(NO_CHECK)
+
+eval-replay:  ## the recorded live runs (main, Sonnet check, ablations, held-out), no key
 	$(PY) evals/run.py --live anthropic:claude-haiku-5-5 --sizes 10,1000 --replay
 	$(PY) evals/run.py --live anthropic:claude-sonnet-4-6 --sizes 1000 --conditions summarized --replay
+	$(PY) evals/run.py --live anthropic:claude-haiku-5-5 --sizes 1000 --conditions summarized --replay --variant ablation-no-cards --fork-env $(NO_CARDS)
+	$(PY) evals/run.py --live anthropic:claude-haiku-5-5 --sizes 1000 --conditions summarized --replay --variant ablation-all-names --fork-env $(ALL_NAMES)
+	$(PY) evals/run.py --live anthropic:claude-haiku-5-5 --sizes 1000 --conditions summarized --replay --variant ablation-no-check --fork-env $(NO_CHECK)
+	$(PY) evals/run.py --live anthropic:claude-haiku-5-5 --sizes 10,1000 --cases holdout --replay --variant holdout

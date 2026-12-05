@@ -73,16 +73,40 @@ Both arms run the same cases through their own real IA runtime. Upstream is a gi
 
 **Mock oracle**, summarized history: upstream 21/30 at 10, 200 and 1,000 agents, fork 30/30 at all three. With the result line still in the history, both 33/33.
 
-## 5. What got worse, and limits
+**Which part does the work.** Each variant switches one part of the fork off, using its settings, on the hardest cell (Haiku 5.5, 1,000 agents, summarized history, 30 paired cases):
+
+| Variant | Right | Wrong agent or duplicate | Input tokens / decision |
+|---|---|---|---|
+| Full fork | 30/30 | 0 | 11.9k |
+| Cards only: every name listed, plus cards | 30/30 | 0 | 28.7k |
+| Bounded list only: 100 most recent names, no cards or matching | 11/30 | 19 | 13.6k |
+| No duplicate check | 30/30 | 0 | 11.7k |
+| Upstream | 25/30 | 5 | 27.9k |
+
+The cards buy the accuracy and the bounded list buys the cost. A bounded list without cards is much worse than upstream (14 vs 0 discordant, p < 0.001): owners drop out of view and the model creates a duplicate for nearly every follow-up, which is the trap in "keep the most recent K". The duplicate check never fired here, because the cards already put the owner in view; it is a safety net these cases don't exercise. The mock oracle shows the same pattern at 10, 200 and 1,000 agents.
+
+**Held-out phrasings.** Ten new phrasings, one per scenario, written after the fix was frozen and committed before their only run (`533b914`), at 10 and 1,000 agents in both history conditions: upstream 40/40, fork 40/40, with the fork using 58% fewer input tokens at 1,000 agents. Upstream's duplicates did not reappear with this wording ("confirm the friday 2pm call with priya" found `Vercel Job Offer`), so its failures depend on phrasing; at its main-set rate (5 in 30), no failure in 10 tries happens by chance about one time in six. The fork did not regress.
+
+## 5. How the experiments shaped the fix
+
+1. **Measure upstream first** (`853718f`). With the owner's result line still in the chat, upstream routed every case; after summarization it found the owner for 21 of 30. The problem was ownership lost at the fold, not list length, so the fix records ownership outside the chat history.
+2. **A finished task went missing at 200+ agents.** The first version of the bounded list hid `Flight Receipts Search`, which owns nothing open, and nothing matched ("receipts" is not "receipt"). Each agent now keeps its first instruction as a purpose that is matched and never rewritten, and plurals are folded.
+3. **The duplicate check nearly held different people.** The first similarity rule treated "Email to Sam Park" as a duplicate of "Email to Sam Lee" because both share "email" and "sam"; words common to agent names no longer count.
+4. **The first live run found two problems.** A question answerable from the summary counted as a routing miss, so every case now needs an agent to act, in three phrasings; and the model drafted an email itself from a card's contact, so the prompt says cards are for choosing an agent (`1d358d2`).
+5. **Strict accuracy hid what mattered.** The fork's only live miss was a confirmation question OpenPoke's prompt requires, so wrong-agent and duplicate outcomes are reported separately (`4deeae7`).
+6. **A code review** found eight problems, including drafts sent from Gmail itself staying "open" forever and a database error failing the whole turn (`e73eed5`); the eval results did not change.
+7. **The ablation and held-out runs above** confirmed which parts matter and that the gain depends on phrasing.
+
+## 6. What got worse, and limits
 
 - **Small rosters pay a little more.** Cards add about 5% input at 10 agents. Upstream's list is cheaper until somewhere between 10 and 200 agents.
 - **Cards can tempt the model to act itself.** In an early live run the model drafted an email from a card's contact instead of delegating; the prompt now says cards are for choosing an agent. Worth watching in a larger run.
 - **Lexical matching.** Plurals are folded, but nicknames, misspellings and other languages are not handled ("bob" won't find `robert@...`).
 - **The summarizer still drops agent names.** The cards make up for it here; asking the summarizer to keep the owning agent for open items is a natural next step, best judged on a live model.
 - **Per-turn work scales with the roster.** The list is rebuilt from the database on every message: about 3.5 ms at 200 agents and 16 ms at 1,000, against seconds for the model call. Well past that, an index kept up to date when facts are written would replace the full scan. Similarly, a capped execution history still reads the agent's whole journal file before trimming; tokens are bounded, file reads are not.
-- **Small, synthetic eval.** 11 scenarios in 3 phrasings, one model run each; the Sonnet difference is not significant at n = 30. Worlds are generated, not grown from real use.
+- **Small, synthetic eval.** 11 scenarios in 3 phrasings plus 10 held-out phrasings, one model run each; the Sonnet difference is not significant at n = 30, and on the held-out phrasings upstream made no mistakes. Worlds are generated, not grown from real use.
 
-## 6. Other problems found
+## 7. Other problems found
 
 Fixed, each with a test:
 
@@ -100,13 +124,14 @@ Flagged, not fixed:
 - **Fan-in.** One global result batch and no serialization of IA turns from user messages, agent results, reminders and the watcher.
 - **Smaller:** the Gmail account is forgotten on restart; the scheduler overwrites an agent's edit to its own reminder made during that reminder's run; DST is wrong for recurring reminders created in UTC+0 zones; the log formatter drops every `extra=` field.
 
-## 7. Reproduce
+## 8. Reproduce
 
 ```bash
 make setup          # venv with the server and dev dependencies (any Python 3.10+; PYTHON=... to choose)
 make test           # 53 tests, no network
 make eval           # mock routing eval, both arms, ~1 min, no key
-make eval-replay    # the recorded live runs, no key
+make eval-ablation  # mock eval with one part switched off at a time, no key
+make eval-replay    # every recorded live run, no key
 ANTHROPIC_API_KEY=... python evals/run.py --live anthropic:claude-haiku-5-5 --sizes 10,1000
 ```
 
