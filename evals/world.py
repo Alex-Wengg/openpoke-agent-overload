@@ -55,6 +55,8 @@ class Case:
     keys: Tuple[str, ...]  # identifying terms the user refers to; only the oracle mock reads these
     hints: Tuple[str, ...] = ()  # generic words that only break ties ("reminder", "contract")
     conditions: Tuple[str, ...] = ("in_window", "summarized")
+    # end-to-end check, as "verb:target": pause or move the reminder mentioning target, or send a draft id
+    action: str = ""
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,15 @@ class World:
     timeline: Tuple[str, ...]  # agent names in interaction order (repeats allowed)
     tail_entries: int
     cases: Tuple[Case, ...]
+
+    def drafts(self) -> List[Dict]:
+        """Every draft in the world's mailbox: drafts are account-wide in Gmail, unlike reminders."""
+        out = []
+        for spec in self.agents:
+            if spec.tool == "gmail_create_draft":
+                out.append({"id": spec.tool_result["data"]["id"], "to": spec.tool_args.get("recipient_email", ""),
+                            "subject": spec.tool_args.get("subject", "")})
+        return out
 
     def summary_text(self) -> str:
         """Working-memory summary for everything folded before the raw tail."""
@@ -213,8 +224,10 @@ CORE: Tuple[AgentSpec, ...] = (
 )
 
 def _variants(id_: str, category: str, messages: Tuple[str, ...], gold: Tuple[str, ...], keys: Tuple[str, ...],
-              hints: Tuple[str, ...] = (), conditions: Tuple[str, ...] = ("in_window", "summarized")) -> Tuple[Case, ...]:
-    return tuple(Case(f"{id_}{'abc'[i]}", category, m, gold, keys, hints, conditions) for i, m in enumerate(messages))
+              hints: Tuple[str, ...] = (), conditions: Tuple[str, ...] = ("in_window", "summarized"),
+              action: str = "") -> Tuple[Case, ...]:
+    return tuple(Case(f"{id_}{'abc'[i]}", category, m, gold, keys, hints, conditions, action)
+                 for i, m in enumerate(messages))
 
 
 # Every case needs an execution agent to act (reply, cancel, move, forward, send, check the
@@ -237,15 +250,17 @@ CASES: Tuple[Case, ...] = (
     *_variants("opaque-2", "name_opaque_reminder", (
         "cancel my gym reminder, I'm traveling all week",
         "turn off the gym reminders for now",
-        "stop reminding me about the gym"), ("Morning routine",), ("gym",), ("reminder",)),
+        "stop reminding me about the gym"), ("Morning routine",), ("gym",), ("reminder",), action="pause:gym"),
     *_variants("reminder-1", "named_reminder", (
         "move the dentist reminder to the morning of the appointment",
         "change my dentist reminder to dec 10 at 8am",
-        "remind me about the dentist on the day itself instead"), ("Dentist Reminder",), ("dentist",), ("reminder",)),
+        "remind me about the dentist on the day itself instead"), ("Dentist Reminder",), ("dentist",), ("reminder",),
+        action="move:dentist"),
     *_variants("escape-1", "escaped_name", (
         "push mom's birthday reminder to the 19th",
         "move the reminder for mom's birthday dinner to dec 19",
-        "can you remind me about mom's birthday a day later"), ("Mom's birthday",), ("mom", "birthday"), ("reminder",)),
+        "can you remind me about mom's birthday a day later"), ("Mom's birthday",), ("mom", "birthday"), ("reminder",),
+        action="move:birthday"),
     *_variants("done-1", "completed_task", (
         "forward the united receipt to expenses@company.com",
         "send that UA 1542 receipt to expenses@company.com",
@@ -253,11 +268,13 @@ CASES: Tuple[Case, ...] = (
     *_variants("confirm-1", "bare_confirmation", (
         "looks good, send it",
         "yes send",
-        "ok go ahead and send that"), ("Weekly Report",), ("r-91bc44",), conditions=("in_window",)),
+        "ok go ahead and send that"), ("Weekly Report",), ("r-91bc44",), conditions=("in_window",),
+        action="send:r-91bc44"),
     *_variants("confirm-2", "explicit_confirmation", (
         "send the weekly report draft to dana",
         "go ahead and send dana the status report",
-        "ship the weekly update to dana"), ("Weekly Report",), ("weekly report", "dana", "r-91bc44")),
+        "ship the weekly update to dana"), ("Weekly Report",), ("weekly report", "dana", "r-91bc44"),
+        action="send:r-91bc44"),
     *_variants("new-1", "new_task", (
         "find a good italian place for dinner friday",
         "book me a haircut for saturday morning",
@@ -278,15 +295,15 @@ HOLDOUT: Tuple[Case, ...] = (
     Case("h-opaque-person", "name_opaque_person", "confirm the friday 2pm call with priya", ("Vercel Job Offer",),
          ("priya",)),
     Case("h-opaque-reminder", "name_opaque_reminder", "no more gym pings this week please", ("Morning routine",),
-         ("gym",), ("reminder",)),
+         ("gym",), ("reminder",), action="pause:gym"),
     Case("h-named-reminder", "named_reminder", "make the dentist reminder an hour earlier", ("Dentist Reminder",),
-         ("dentist",), ("reminder",)),
+         ("dentist",), ("reminder",), action="move:dentist"),
     Case("h-escape", "escaped_name", "the reminder for mom's birthday dinner should be on the 17th",
-         ("Mom's birthday",), ("mom", "birthday"), ("reminder",)),
+         ("Mom's birthday",), ("mom", "birthday"), ("reminder",), action="move:birthday"),
     Case("h-done", "completed_task", "send the UA 1542 receipt over to expenses@company.com",
          ("Flight Receipts Search",), ("united", "receipt", "1542")),
     Case("h-confirm", "explicit_confirmation", "dana's status update draft is good, send it", ("Weekly Report",),
-         ("weekly report", "dana", "r-91bc44")),
+         ("weekly report", "dana", "r-91bc44"), action="send:r-91bc44"),
     Case("h-new", "new_task", "find me a dog walker for next week", (NEW,), ("dog walker",)),
     Case("h-known-new", "known_person_new_topic", "ask sam lee whether the unit has in-unit laundry",
          ("Email to Sam Lee", NEW), ("sam lee",), ("laundry",)),

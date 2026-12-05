@@ -28,6 +28,7 @@ from typing import Dict, List
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import executor  # noqa: E402
 import live as live_mod  # noqa: E402
 import mocks  # noqa: E402
 from world import NEW, World, build_world  # noqa: E402
@@ -178,9 +179,11 @@ class Model:
         self.usage: Dict[str, int] = {}
         self.first_payload: Dict = {}
         self.aborted = ""  # set when the live budget ran out or a replay had no recording
+        self.e2e = False  # end-to-end: execution agents run, their model is the scripted executor
+        self.action = ""
 
-    def reset(self, policy: str, keys: tuple, hints: tuple) -> None:
-        self.policy, self.keys, self.hints = policy, keys, hints
+    def reset(self, policy: str, keys: tuple, hints: tuple, action: str = "") -> None:
+        self.policy, self.keys, self.hints, self.action = policy, keys, hints, action
         self.calls, self.usage, self.first_payload = [], {}, {}
 
     def install(self) -> None:
@@ -196,7 +199,11 @@ class Model:
                 return await original(client, url, *args, **kwargs)
             payload = kwargs.get("json") or {}
             first = (payload.get("messages") or [{}])[0]
-            if not str(first.get("content", "")).startswith("You are OpenPoke"):
+            system = str(first.get("content", ""))
+            if model.e2e and system.startswith("You are the assistant of Poke"):
+                body = executor.respond(payload, model.action)  # execution agent: scripted, never the network
+                return httpx.Response(200, json=body, request=httpx.Request("POST", url))
+            if not system.startswith("You are OpenPoke"):
                 raise AssertionError("the eval only expects interaction-agent calls")
             if not model.calls:
                 model.first_payload = json.loads(json.dumps(payload))
@@ -229,6 +236,46 @@ def _copy_world(src: Path, dst: Path) -> None:
         shutil.copytree(src, dst)
 
 
+class FakeGmail:
+    """Stands in for the Composio client behind execute_gmail_tool: the world's drafts, recorded sends."""
+
+    def __init__(self, drafts: List[Dict]) -> None:
+        self.drafts, self.sent = drafts, []
+        self.client = type("_Client", (), {})()
+        self.client.tools = self
+
+    def execute(self, tool_name, *, user_id, arguments):
+        if tool_name == "GMAIL_LIST_DRAFTS":
+            return {"successful": True, "data": {"drafts": self.drafts}, "error": None}
+        if tool_name == "GMAIL_SEND_DRAFT":
+            self.sent.append(arguments.get("draft_id"))
+            return {"successful": True, "data": {"id": f"msg-{len(self.sent)}"}, "error": None}
+        return {"successful": True, "data": {}, "error": None}
+
+
+def _reminders() -> Dict[int, tuple]:
+    from server.services.triggers import get_trigger_service
+
+    store = get_trigger_service()._store
+    with store._connect() as conn:
+        rows = conn.execute("SELECT id, agent_name, payload, status, start_time FROM triggers").fetchall()
+    return {r[0]: (r[1], (r[2] or "").lower(), r[3], r[4]) for r in rows}
+
+
+def e2e_outcome(action: str, gold: tuple, before: Dict, after: Dict, sent: List[str]) -> Dict:
+    """Did the requested change actually happen, and nothing else?"""
+    verb, target = action.split(":", 1)
+    if verb == "send":
+        return {"done": sent == [target], "detail": f"sent {sent}"}
+    owned = [rid for rid, (agent, text, _, _) in before.items() if agent in gold and target in text]
+    changed = sorted(rid for rid in set(before) | set(after) if before.get(rid) != after.get(rid))
+    if verb == "pause":
+        hit = any(after.get(rid, (None,) * 4)[2] == "paused" for rid in owned)
+    else:
+        hit = any(after.get(rid, (None,) * 4)[3] != before[rid][3] for rid in owned)
+    return {"done": bool(hit) and set(changed) <= set(owned), "detail": f"changed reminders {changed}"}
+
+
 async def _drain(timeout: float = 10.0) -> None:
     me = asyncio.current_task()
     pending = [t for t in asyncio.all_tasks() if t is not me and not t.done()]
@@ -250,13 +297,14 @@ def classify(gold: tuple, dispatched: List[str], before: List[str], slugify) -> 
 
 
 async def run_cases(templates: Dict, policies: List[str], scratch: Path, arm: str, live=None,
-                    repeats: int = 1) -> List[Dict]:
+                    repeats: int = 1, e2e: bool = False) -> List[Dict]:
     from server.agents.interaction_agent import tools as ia_tools
     from server.agents.interaction_agent.runtime import InteractionAgentRuntime
     from server.services.execution import get_agent_roster
     from server.services.execution.log_store import _slugify
 
     model = Model(live)
+    model.e2e = e2e
     model.install()
     rows = []
     for repeat in range(repeats):
@@ -270,8 +318,29 @@ async def run_cases(templates: Dict, policies: List[str], scratch: Path, arm: st
                     point_data(case_dir)
                     before = get_agent_roster().get_agents()
                     capture = Capture()
-                    ia_tools._EXECUTION_BATCH_MANAGER = capture
-                    model.reset(policy, case.keys, case.hints)
+                    gmail = None
+                    if e2e:  # the arm's own batch manager runs the dispatched agent for real
+                        from server.agents.execution_agent.batch_manager import ExecutionBatchManager
+                        from server.services.gmail import client as gmail_client
+
+                        gmail = FakeGmail(world.drafts())
+                        gmail_client._CLIENT, gmail_client._ACTIVE_USER_ID = gmail, "eval-user"
+                        manager = ExecutionBatchManager(timeout_seconds=30)
+
+                        async def _no_callback(payload, _m=manager):  # results are judged from state, not the IA
+                            return None
+
+                        async def _tracked(agent_name, instructions, request_id=None, _m=manager, _run=manager.execute_agent):
+                            capture.dispatches.append({"agent_name": agent_name, "instructions": instructions})
+                            return await _run(agent_name, instructions, request_id)
+
+                        manager._dispatch_to_interaction_agent = _no_callback
+                        manager.execute_agent = _tracked
+                        ia_tools._EXECUTION_BATCH_MANAGER = manager
+                        reminders_before = _reminders()
+                    else:
+                        ia_tools._EXECUTION_BATCH_MANAGER = capture
+                    model.reset(policy, case.keys, case.hints, case.action)
                     if live is not None:
                         live.repeat = repeat
 
@@ -296,6 +365,8 @@ async def run_cases(templates: Dict, policies: List[str], scratch: Path, arm: st
                         "ia_calls": len(model.calls),
                         "first_call_chars": model.calls[0] if model.calls else 0,
                         "usage": dict(model.usage),
+                        "e2e": e2e_outcome(case.action, case.gold, reminders_before, _reminders(), gmail.sent)
+                        if e2e and case.action else None,
                     })
     return rows
 
@@ -315,6 +386,7 @@ def main() -> None:
     parser.add_argument("--min-interval", type=float, default=0.0)
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--cases", default="main", help="case set: main or holdout")
+    parser.add_argument("--e2e", action="store_true", help="run dispatched execution agents and check end state")
     args = parser.parse_args()
 
     live = None
@@ -345,7 +417,7 @@ def main() -> None:
                 write_world(template, world)
                 templates[(n, condition)] = (template, world)
         policies = [live.model] if live is not None else args.policies.split(",")
-        rows = asyncio.run(run_cases(templates, policies, scratch, args.arm, live, args.repeats))
+        rows = asyncio.run(run_cases(templates, policies, scratch, args.arm, live, args.repeats, args.e2e))
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -5,6 +5,7 @@
 - OpenPoke keeps every execution agent forever and shows the interaction agent (IA) all of them, by bare name, on every call. The IA mostly routes by copying agent names from `[SUCCESS] <agent>: ...` result lines in its history. Once the summarizer folds those lines away, nothing links a person, thread, draft or reminder to the agent that owns it.
 - This fork gives each agent one identity, records what each agent owns from its own tool calls, shows the IA a bounded list with short ownership cards, checks for an existing owner before creating a new agent, and caps how much history an execution agent replays.
 - Live, on Claude Haiku 5.5 and Sonnet 4.6 inside OpenPoke's own runtime: across 156 paired decisions the fork never sent work to the wrong agent or created a duplicate; upstream did 6 times, all at 1,000 agents after summarization. Strictly scored (right agent this turn), Haiku got 125/126 on the fork vs 120/126 upstream (McNemar p = 0.125); the fork's one miss was a confirmation question before forwarding, which OpenPoke's own prompt asks for. At 1,000 agents the IA's input drops from 27.9k to 11.9k tokens per decision.
+- End to end, with the routed agent actually running against the real reminder store and a fake Gmail: replaying Haiku's decisions at 1,000 agents with summarized history, upstream left the gym reminder active in 3 of 12 actionable cases (its duplicate agents could not see it); the fork completed 12 of 12.
 - What got worse: about 5% more input tokens at 10 agents, where the cards cost more than the shorter list saves.
 - Everything except the live run works with no API key: `make test`, `make eval`, and `make eval-replay` (the recorded live run).
 
@@ -39,7 +40,7 @@ Why this shape:
 
 ## 3. How it was tested
 
-**Tests.** `make test` runs 53 tests with no network (a scripted fake model, fake Gmail, every data store in a temp dir) in under a second. They cover identity and migration, ownership facts, the bounded list and cards, the duplicate check, the memory cap, the smaller fixes below, and a full IA, execution agent, IA round trip. An ownership-swap test keeps the request and agents fixed and only moves the gym reminder from `Morning routine` to `Evening routine`; routing follows the owner both times, with no duplicate. Run against upstream, 24 of the 35 tests that can load there fail (two files import modules upstream doesn't have).
+**Tests.** `make test` runs 55 tests with no network (a scripted fake model, fake Gmail, every data store in a temp dir) in under a second. They cover identity and migration, ownership facts, the bounded list and cards, the duplicate check, the memory cap, the smaller fixes below, and a full IA, execution agent, IA round trip. An ownership-swap test keeps the request and agents fixed and only moves the gym reminder from `Morning routine` to `Evening routine`; routing follows the owner both times, with no duplicate. Two end-to-end tests let the routed agent run through the real execution runtime: the owner pauses the reminder, and a duplicate agent cannot see it at all. Run against upstream, 26 of the 37 tests that can load there fail (two files import modules upstream doesn't have).
 
 **Routing eval** (`evals/`). Deterministic worlds of 10, 200 and 1,000 agents: 8 agents the cases refer to (two Sams, agents whose names don't mention the person or reminder they own, an apostrophe in a name, open drafts, active reminders), look-alike agents from 200 up, and filler. Each world is written through the arm's own storage APIs and the same recording methods the runtime calls. Two history conditions: the owner's result line is still in the raw history, or it was folded into the summary. 11 scenarios in three phrasings each; every one needs an agent to act (reply, cancel, move, forward, send), so a turn that ends without a dispatch counts as a miss.
 
@@ -47,6 +48,7 @@ Both arms run the same cases through their own real IA runtime. Upstream is a gi
 
 - **Mock models** (no key): an oracle that routes on whatever evidence is visible in the prompt (was the right agent findable at all?), plus name matching, history copying, most-recent and always-new as floors.
 - **Live**: one real model for both arms, every response recorded so `make eval-replay` reproduces the numbers with no key.
+- **End to end** (`--e2e`): the dispatched execution agent really runs, with OpenPoke's own runtime, tools and SQLite reminder store, and a fake Gmail. Only its model is scripted, acting like a competent agent that can use only what that agent can see. Then the end state is checked: did the right reminder actually pause or move, and nothing else, or did exactly the approved draft get sent once? Run over the recorded live decisions, so it costs nothing.
 
 ## 4. Results
 
@@ -87,6 +89,18 @@ The cards buy the accuracy and the bounded list buys the cost. A bounded list wi
 
 **Held-out phrasings.** Ten new phrasings, one per scenario, written after the fix was frozen and committed before their only run (`533b914`), at 10 and 1,000 agents in both history conditions: upstream 40/40, fork 40/40, with the fork using 58% fewer input tokens at 1,000 agents. Upstream's duplicates did not reappear with this wording ("confirm the friday 2pm call with priya" found `Vercel Job Offer`), so its failures depend on phrasing; at its main-set rate (5 in 30), no failure in 10 tries happens by chance about one time in six. The fork did not regress.
 
+**End to end.** Cases that end in an action (cancel or move a reminder, send a draft), with the routed agent actually running:
+
+| History | Agents | Upstream: task done | Fork: task done |
+|---|---|---|---|
+| Haiku 5.5, in window | 10 and 1,000 | 30/30 | 30/30 |
+| Haiku 5.5, summarized | 10 | 12/12 | 12/12 |
+| Haiku 5.5, summarized | 1,000 | 9/12 | 12/12 |
+| Sonnet 4.6, summarized | 1,000 | 10/12 | 12/12 |
+| Haiku 5.5, held-out phrasings | 10 and 1,000 | 16/16 | 16/16 |
+
+Upstream's Haiku failures are the gym cases: the new "Gym reminder routine" agents list only their own reminders, find none, and the gym reminder stays active. Its Sonnet "failures" are the two confirmation questions before sending; nothing was sent yet. Draft sends succeed even when misrouted, because Gmail drafts are account-wide; reminders are not. With the oracle mock, upstream completes 6 of 12 with summarized history at every size and the fork 12 of 12.
+
 ## 5. How the experiments shaped the fix
 
 1. **Measure upstream first** (`853718f`). With the owner's result line still in the chat, upstream routed every case; after summarization it found the owner for 21 of 30. The problem was ownership lost at the fold, not list length, so the fix records ownership outside the chat history.
@@ -96,6 +110,7 @@ The cards buy the accuracy and the bounded list buys the cost. A bounded list wi
 5. **Strict accuracy hid what mattered.** The fork's only live miss was a confirmation question OpenPoke's prompt requires, so wrong-agent and duplicate outcomes are reported separately (`4deeae7`).
 6. **A code review** found eight problems, including drafts sent from Gmail itself staying "open" forever and a database error failing the whole turn (`e73eed5`); the eval results did not change.
 7. **The ablation and held-out runs above** confirmed which parts matter and that the gain depends on phrasing.
+8. **End to end.** Scoring only the routing decision could not show whether work actually happened, so a mode that lets the routed agent run was added; it confirmed that upstream's misroutes leave reminders active and that the fork's routing completes the task.
 
 ## 6. What got worse, and limits
 
@@ -104,6 +119,7 @@ The cards buy the accuracy and the bounded list buys the cost. A bounded list wi
 - **Lexical matching.** Plurals are folded, but nicknames, misspellings and other languages are not handled ("bob" won't find `robert@...`).
 - **The summarizer still drops agent names.** The cards make up for it here; asking the summarizer to keep the owning agent for open items is a natural next step, best judged on a live model.
 - **Per-turn work scales with the roster.** The list is rebuilt from the database on every message: about 3.5 ms at 200 agents and 16 ms at 1,000, against seconds for the model call. Well past that, an index kept up to date when facts are written would replace the full scan. Similarly, a capped execution history still reads the agent's whole journal file before trimming; tokens are bounded, file reads are not.
+- **The end-to-end executor is scripted.** It shows whether the routed agent *can* do the task with what it sees, not whether a live execution model *would*. Replies and forwards are scored on routing only.
 - **Small, synthetic eval.** 11 scenarios in 3 phrasings plus 10 held-out phrasings, one model run each; the Sonnet difference is not significant at n = 30, and on the held-out phrasings upstream made no mistakes. Worlds are generated, not grown from real use.
 
 ## 7. Other problems found
@@ -128,8 +144,9 @@ Flagged, not fixed:
 
 ```bash
 make setup          # venv with the server and dev dependencies (any Python 3.10+; PYTHON=... to choose)
-make test           # 53 tests, no network
-make eval           # mock routing eval, both arms, ~1 min, no key
+make test           # 55 tests, no network
+make eval           # mock routing eval, both arms, a few minutes, no key
+make eval-e2e       # mock eval where the routed agent really runs, no key
 make eval-ablation  # mock eval with one part switched off at a time, no key
 make eval-replay    # every recorded live run, no key
 ANTHROPIC_API_KEY=... python evals/run.py --live anthropic:claude-haiku-5-5 --sizes 10,1000

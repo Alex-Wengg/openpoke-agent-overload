@@ -66,7 +66,7 @@ def _dotenv_keys() -> dict:
 def run_arm(arm: str, root: Path, args, out: Path, cassette: Path = None) -> None:
     cmd = [sys.executable, str(ROOT / "evals" / "driver.py"), "--arm", arm, "--arm-root", str(root),
            "--sizes", args.sizes, "--conditions", args.conditions, "--policies", args.policies, "--out", str(out),
-           "--cases", args.cases]
+           "--cases", args.cases] + (["--e2e"] if args.e2e else [])
     env = dict(os.environ)
     if arm == "fork":  # fork settings for an ablation, e.g. OPENPOKE_AGENT_OWNER_CHECK=0
         env.update(dict(kv.split("=", 1) for kv in args.fork_env.split(",") if kv))
@@ -139,6 +139,23 @@ def summarize_live(rows: list, model: str) -> str:
     return "\n".join(lines)
 
 
+def summarize_e2e(rows: list) -> str:
+    """Task actually done (reminder changed, exact draft sent), for cases with an end-to-end action."""
+    cells = defaultdict(lambda: defaultdict(list))
+    for r in rows:
+        if r.get("e2e") is not None:
+            cells[(r["policy"], r["condition"], r["n_agents"])][r["arm"]].append(r["e2e"]["done"])
+    if not cells:
+        return ""
+    lines = ["", "End to end: the dispatched agent ran with real tools; did the reminder actually change, "
+             "or the exact draft get sent?", "",
+             "| model | history | agents | upstream done | fork done |", "|---|---|---|---|---|"]
+    for (policy, condition, n), arms in sorted(cells.items(), key=lambda kv: (kv[0][0] != "oracle", kv[0])):
+        done = lambda arm: f"{sum(arms[arm])}/{len(arms[arm])}" if arms.get(arm) else "-"
+        lines.append(f"| {policy} | {condition} | {n} | {done('upstream')} | {done('fork')} |")
+    return "\n".join(lines)
+
+
 def summarize(rows: list) -> str:
     cells = defaultdict(list)
     for r in rows:
@@ -178,6 +195,8 @@ def main() -> None:
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--cases", default="main", help="case set: main or holdout")
     parser.add_argument("--variant", default="", help="name for this run's results folder (ablations, holdout)")
+    parser.add_argument("--e2e", action="store_true",
+                        help="let dispatched execution agents run (scripted model) and check the end state")
     parser.add_argument("--fork-env", default="", help="comma-separated settings for the fork arm only")
     parser.add_argument("--prune", action="store_true",
                         help="after a full live or replay run, drop recorded responses no arm needed")
@@ -189,11 +208,15 @@ def main() -> None:
     else:
         out_dir = RESULTS / "mock"
     if args.variant:
-        main_cassette = out_dir / "cassette.jsonl"
+        base = out_dir
         out_dir = out_dir / args.variant
-        if args.live and main_cassette.exists() and not (out_dir / "cassette.jsonl").exists():
-            out_dir.mkdir(parents=True, exist_ok=True)  # seed with the main run: identical requests are free
-            shutil.copy(main_cassette, out_dir / "cassette.jsonl")
+        # seed with the nearest recording above this variant (holdout/e2e starts from holdout's):
+        # identical requests are free
+        seed = next((d / "cassette.jsonl" for d in [out_dir.parent, *out_dir.parent.parents]
+                     if (d / "cassette.jsonl").exists() and base in [d, *d.parents]), None)
+        if args.live and seed and not (out_dir / "cassette.jsonl").exists():
+            out_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy(seed, out_dir / "cassette.jsonl")
     rows = []
     for arm, root in (("upstream", upstream), ("fork", ROOT)):
         out = out_dir / f"{arm}.jsonl"
@@ -210,6 +233,7 @@ def main() -> None:
         for f in used_files:
             f.unlink(missing_ok=True)
     table = summarize_live(rows, args.live.split(":", 1)[1]) if args.live else summarize(rows)
+    table += "\n" + summarize_e2e(rows) if args.e2e else ""
     (out_dir / "summary.md").write_text(table + "\n")
     print(table)
 
