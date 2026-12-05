@@ -19,6 +19,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 from collections import Counter, defaultdict
@@ -64,8 +65,11 @@ def _dotenv_keys() -> dict:
 
 def run_arm(arm: str, root: Path, args, out: Path, cassette: Path = None) -> None:
     cmd = [sys.executable, str(ROOT / "evals" / "driver.py"), "--arm", arm, "--arm-root", str(root),
-           "--sizes", args.sizes, "--conditions", args.conditions, "--policies", args.policies, "--out", str(out)]
+           "--sizes", args.sizes, "--conditions", args.conditions, "--policies", args.policies, "--out", str(out),
+           "--cases", args.cases]
     env = dict(os.environ)
+    if arm == "fork":  # fork settings for an ablation, e.g. OPENPOKE_AGENT_OWNER_CHECK=0
+        env.update(dict(kv.split("=", 1) for kv in args.fork_env.split(",") if kv))
     if args.live:
         cmd += ["--live", args.live, "--cassette", str(cassette), "--max-requests", str(args.max_requests),
                 "--min-interval", str(args.min_interval), "--repeats", str(args.repeats)]
@@ -172,6 +176,9 @@ def main() -> None:
     parser.add_argument("--max-requests", type=int, default=150, help="hard cap on real model calls per arm")
     parser.add_argument("--min-interval", type=float, default=0.0, help="seconds between real calls")
     parser.add_argument("--repeats", type=int, default=1)
+    parser.add_argument("--cases", default="main", help="case set: main or holdout")
+    parser.add_argument("--variant", default="", help="name for this run's results folder (ablations, holdout)")
+    parser.add_argument("--fork-env", default="", help="comma-separated settings for the fork arm only")
     parser.add_argument("--prune", action="store_true",
                         help="after a full live or replay run, drop recorded responses no arm needed")
     args = parser.parse_args()
@@ -181,6 +188,12 @@ def main() -> None:
         out_dir = RESULTS / "live" / re.sub(r"[^A-Za-z0-9._-]+", "_", args.live.split(":", 1)[1])
     else:
         out_dir = RESULTS / "mock"
+    if args.variant:
+        main_cassette = out_dir / "cassette.jsonl"
+        out_dir = out_dir / args.variant
+        if args.live and main_cassette.exists() and not (out_dir / "cassette.jsonl").exists():
+            out_dir.mkdir(parents=True, exist_ok=True)  # seed with the main run: identical requests are free
+            shutil.copy(main_cassette, out_dir / "cassette.jsonl")
     rows = []
     for arm, root in (("upstream", upstream), ("fork", ROOT)):
         out = out_dir / f"{arm}.jsonl"

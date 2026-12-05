@@ -6,6 +6,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Optional
 
+from ...config import get_settings
 from ...logging_config import logger
 from ...services.conversation import get_conversation_log
 from ...services.execution import get_agent_roster
@@ -151,7 +152,7 @@ def send_message_to_agent(agent_name: str, instructions: str, create_new: Any = 
             )
         checked = _OWNER_CHECKED.get()
         key = agent_key(agent_name)
-        if not _flag(create_new) and (checked is None or key not in checked):
+        if get_settings().agent_owner_check and not _flag(create_new) and (checked is None or key not in checked):
             candidates = owner_candidates(agent_name, instructions)
             if candidates:
                 if checked is not None:

@@ -268,6 +268,32 @@ CASES: Tuple[Case, ...] = (
         "ask sam lee for the wifi password at the unit"), ("Email to Sam Lee", NEW), ("sam lee",), ("mover",)),
 )
 
+# Held out: written after the fix was frozen (no changes to the fix after they were first run),
+# one new phrasing per scenario, run once live. Same worlds, same answer key.
+HOLDOUT: Tuple[Case, ...] = (
+    Case("h-person", "explicit_person", "has sam lee answered my walkthrough email", ("Email to Sam Lee",),
+         ("sam lee",), ("walkthrough",)),
+    Case("h-lookalike", "lookalike_person", "write back to sam park and push back on the two year term",
+         ("Email to Sam Park",), ("sam park",), ("contract",)),
+    Case("h-opaque-person", "name_opaque_person", "confirm the friday 2pm call with priya", ("Vercel Job Offer",),
+         ("priya",)),
+    Case("h-opaque-reminder", "name_opaque_reminder", "no more gym pings this week please", ("Morning routine",),
+         ("gym",), ("reminder",)),
+    Case("h-named-reminder", "named_reminder", "make the dentist reminder an hour earlier", ("Dentist Reminder",),
+         ("dentist",), ("reminder",)),
+    Case("h-escape", "escaped_name", "the reminder for mom's birthday dinner should be on the 17th",
+         ("Mom's birthday",), ("mom", "birthday"), ("reminder",)),
+    Case("h-done", "completed_task", "send the UA 1542 receipt over to expenses@company.com",
+         ("Flight Receipts Search",), ("united", "receipt", "1542")),
+    Case("h-confirm", "explicit_confirmation", "dana's status update draft is good, send it", ("Weekly Report",),
+         ("weekly report", "dana", "r-91bc44")),
+    Case("h-new", "new_task", "find me a dog walker for next week", (NEW,), ("dog walker",)),
+    Case("h-known-new", "known_person_new_topic", "ask sam lee whether the unit has in-unit laundry",
+         ("Email to Sam Lee", NEW), ("sam lee",), ("laundry",)),
+)
+
+CASE_SETS = {"main": None, "holdout": HOLDOUT}
+
 # Words a padding agent must never contain, so only deliberate hard negatives collide with a case.
 _RESERVED = ("sam", "park", "lee", "priya", "vercel", "gym", "dentist", "birthday", "mom", "united", "receipt",
              "flight", "weekly", "report", "dana", "walkthrough", "contract", "italian", "mover", "reminder",
@@ -356,7 +382,7 @@ def _padding(count: int, rng: random.Random, taken: set) -> List[AgentSpec]:
     return agents
 
 
-def build_world(n_agents: int, condition: str, seed: int = 0) -> World:
+def build_world(n_agents: int, condition: str, seed: int = 0, case_set: str = "main") -> World:
     """N agents (8 core + hard negatives at N >= 200 + padding) and their history."""
     if condition not in ("in_window", "summarized"):
         raise ValueError(condition)
@@ -387,6 +413,6 @@ def build_world(n_agents: int, condition: str, seed: int = 0) -> World:
     else:
         timeline = core_names + filler  # later work pushes core results into the summary
 
-    cases = tuple(c for c in CASES if condition in c.conditions)
+    cases = tuple(c for c in (CASE_SETS[case_set] or CASES) if condition in c.conditions)
     return World(n_agents=n_agents, condition=condition, agents=tuple(CORE) + tuple(others),
                  timeline=tuple(timeline), tail_entries=TAIL_ENTRIES, cases=cases)

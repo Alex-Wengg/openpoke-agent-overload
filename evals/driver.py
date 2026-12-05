@@ -314,6 +314,7 @@ def main() -> None:
     parser.add_argument("--max-requests", type=int, default=150)
     parser.add_argument("--min-interval", type=float, default=0.0)
     parser.add_argument("--repeats", type=int, default=1)
+    parser.add_argument("--cases", default="main", help="case set: main or holdout")
     args = parser.parse_args()
 
     live = None
@@ -339,7 +340,7 @@ def main() -> None:
         templates = {}
         for n in (int(s) for s in args.sizes.split(",")):
             for condition in args.conditions.split(","):
-                world = build_world(n, condition)
+                world = build_world(n, condition, case_set=args.cases)
                 template = scratch / f"world-{n}-{condition}"
                 write_world(template, world)
                 templates[(n, condition)] = (template, world)
