@@ -176,3 +176,37 @@ async def test_agents_used_counts_real_dispatches(isolated_data, fake_llm, captu
     await drain()
     assert captured_dispatches == [("Email to Sam Lee", "thursday works")]
     assert result.execution_agents_used == 1
+
+
+async def test_routing_follows_reminder_ownership_when_it_moves(isolated_data, fake_llm, captured_dispatches):
+    # Same request, same agent names and histories; only which agent owns the reminder changes.
+    # Neither name mentions the gym, so the reminder on the card is the only evidence of ownership.
+    import re
+
+    roster = get_agent_roster()
+    roster.ensure("Morning routine", purpose="Help me plan my mornings.")
+    roster.ensure("Evening routine", purpose="Help me plan my evenings.")
+    triggers = get_trigger_service()
+
+    def card_reader(call: LLMCall):  # stands in for a model that routes on what the cards show
+        if call.tool_results:
+            return completion("")
+        block = re.search(r"<active_agents>(.*?)</active_agents>", call.messages[0]["content"], re.S).group(1)
+        owner = re.search(r'<agent name="([^"]+)">[^<]*gym', block).group(1)
+        return completion("", [tool_call("send_message_to_agent", "c1", agent_name=owner,
+                                         instructions="cancel the gym reminder")])
+
+    fake_llm.interaction = card_reader
+    first = triggers.create_trigger(agent_name="Morning routine", payload="Remind the user: gym time.",
+                                    recurrence_rule="FREQ=WEEKLY;BYDAY=MO,WE,FR", start_time="2026-12-07T06:30:00")
+    await InteractionAgentRuntime().execute("cancel my gym reminder")
+    await drain()
+
+    triggers.update_trigger(first.id, agent_name="Morning routine", status="paused")  # ownership moves
+    triggers.create_trigger(agent_name="Evening routine", payload="Remind the user: gym time.",
+                            recurrence_rule="FREQ=WEEKLY;BYDAY=MO,WE,FR", start_time="2026-12-07T18:30:00")
+    await InteractionAgentRuntime().execute("cancel my gym reminder")
+    await drain()
+
+    assert [agent for agent, _ in captured_dispatches] == ["Morning routine", "Evening routine"]
+    assert get_agent_roster().get_agents() == ["Morning routine", "Evening routine"]  # no duplicate created
