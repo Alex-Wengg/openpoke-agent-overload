@@ -26,7 +26,7 @@ eval-ablation:  ## mock eval with one part of the fork switched off at a time, n
 	$(PY) evals/run.py --policies oracle,name_match --variant ablation-all-names --fork-env $(ALL_NAMES)
 	$(PY) evals/run.py --policies oracle,name_match --variant ablation-no-check --fork-env $(NO_CHECK)
 
-eval-replay:  ## the recorded live runs (main, Sonnet check, ablations, held-out), no key
+eval-replay:  ## the recorded live runs (main, Sonnet check, ablations, held-out, end to end), no key
 	$(PY) evals/run.py --live anthropic:claude-haiku-5-5 --sizes 10,1000 --replay
 	$(PY) evals/run.py --live anthropic:claude-sonnet-4-6 --sizes 1000 --conditions summarized --replay
 	$(PY) evals/run.py --live anthropic:claude-haiku-5-5 --sizes 1000 --conditions summarized --replay --variant ablation-no-cards --fork-env $(NO_CARDS)
