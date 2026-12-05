@@ -1,4 +1,5 @@
-PYTHON ?= python3.11
+# first Python 3.10+ found; override with make setup PYTHON=/path/to/python
+PYTHON ?= $(shell command -v python3.11 || command -v python3.12 || command -v python3.13 || command -v python3.10 || echo python3)
 PY := .venv/bin/python
 
 .PHONY: setup test eval eval-replay

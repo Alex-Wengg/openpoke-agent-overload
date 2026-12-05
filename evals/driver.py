@@ -221,6 +221,14 @@ class Model:
         httpx.AsyncClient.post = post  # type: ignore[assignment]
 
 
+def _copy_world(src: Path, dst: Path) -> None:
+    """Fresh copy of a world for one case: an APFS clone on macOS (near free), a plain copy elsewhere."""
+    if sys.platform == "darwin":
+        subprocess.run(["cp", "-cR", str(src), str(dst)], check=True)
+    else:
+        shutil.copytree(src, dst)
+
+
 async def _drain(timeout: float = 10.0) -> None:
     me = asyncio.current_task()
     pending = [t for t in asyncio.all_tasks() if t is not me and not t.done()]
@@ -258,7 +266,7 @@ async def run_cases(templates: Dict, policies: List[str], scratch: Path, arm: st
                     case_dir = scratch / "case"
                     if case_dir.exists():
                         shutil.rmtree(case_dir)
-                    subprocess.run(["cp", "-cR", str(template), str(case_dir)], check=True)
+                    _copy_world(template, case_dir)
                     point_data(case_dir)
                     before = get_agent_roster().get_agents()
                     capture = Capture()

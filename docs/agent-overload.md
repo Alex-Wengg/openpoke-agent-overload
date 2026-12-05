@@ -102,7 +102,7 @@ Flagged, not fixed:
 ## 7. Reproduce
 
 ```bash
-make setup          # Python 3.11 venv with pinned dev dependencies
+make setup          # venv with the server and dev dependencies (any Python 3.10+; PYTHON=... to choose)
 make test           # 45 tests, no network
 make eval           # mock routing eval, both arms, ~1 min, no key
 make eval-replay    # the recorded live runs, no key
