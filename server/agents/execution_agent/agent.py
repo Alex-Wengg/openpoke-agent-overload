@@ -5,6 +5,7 @@ from typing import List, Optional, Dict, Any
 
 from ...services.execution import get_agent_roster, get_execution_agent_logs
 from ...services.execution.facts import describe, describe_reminder
+from ...services.execution.roster import agent_key
 from ...services.triggers import get_trigger_service
 from ...logging_config import logger
 
@@ -65,7 +66,8 @@ class ExecutionAgent:
     def open_items(self) -> List[str]:
         try:
             facts = get_agent_roster().facts_for(self.name)
-            reminders = [t for t in get_trigger_service().list_triggers(agent_name=self.name) if t.status == "active"]
+            key = agent_key(self.name)  # by identity: reminders may be stored under another spelling
+            reminders = [t for t in get_trigger_service().list_active() if agent_key(t.agent_name) == key]
         except Exception as exc:  # the prompt must build even if a store is unavailable
             logger.warning(f"[{self.name}] open items unavailable: {exc}")
             return []

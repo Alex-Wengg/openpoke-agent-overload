@@ -24,6 +24,7 @@ from html import escape
 from typing import Dict, List, Sequence, Tuple
 
 from ...config import get_settings
+from ...logging_config import logger
 from ...services.execution import get_agent_roster
 from ...services.execution.facts import Fact, describe as _describe, describe_reminder as _reminder, from_text
 from ...services.execution.roster import AgentRecord, agent_key
@@ -106,6 +107,16 @@ def _match(text: str, records: Sequence[AgentRecord], facts: Dict[str, List[Fact
 
 
 def render_agent_directory(latest_text: str) -> str:
+    """The <active_agents> block; if the records can't be read, recent names only, like upstream."""
+    try:
+        return _render(latest_text)
+    except Exception as exc:  # a directory problem must not fail the user's turn
+        logger.warning(f"agent directory unavailable, listing recent names only: {exc}")
+        names = get_agent_roster().get_agents()[-get_settings().agent_directory_limit:]
+        return "\n".join(f'<agent name="{_attr(name)}" />' for name in names) or "None"
+
+
+def _render(latest_text: str) -> str:
     roster = get_agent_roster()
     roster.load()
     records = roster.records()
@@ -124,7 +135,8 @@ def render_agent_directory(latest_text: str) -> str:
 
     by_activity = sorted(records, key=lambda r: r.last_seq)  # oldest .. newest
     matches = _match(latest_text, by_activity, facts, reminders, settings.agent_directory_matches)
-    open_cards = [r.name for r in by_activity if r.name in open_items][-settings.agent_directory_open_cards:]
+    cards = settings.agent_directory_open_cards
+    open_cards = [r.name for r in by_activity if r.name in open_items][-cards:] if cards > 0 else []
     pinned = set(matches) | set(open_cards)
     room = max(settings.agent_directory_limit - len(pinned), 0)
     recent = [r.name for r in by_activity if r.name not in pinned][-room:] if room else []

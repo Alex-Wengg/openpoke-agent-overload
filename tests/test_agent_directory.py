@@ -133,3 +133,46 @@ async def test_escaped_name_from_the_model_reaches_the_real_agent(isolated_data,
     assert captured_dispatches == [("Mom's birthday", "push the reminder to the 19th")]
     assert get_agent_roster().get_agents() == ["Mom's birthday"]
     assert "mom-x27-s-birthday" not in get_execution_agent_logs().list_agents()  # upstream's stray journal
+
+
+def test_directory_falls_back_to_names_when_records_fail(isolated_data, monkeypatch):
+    import sqlite3
+
+    roster = get_agent_roster()
+    roster.ensure("Dentist")
+    roster.ensure("Email to Sam")
+
+    def locked():
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(roster, "records", locked)
+    assert render_agent_directory("hi") == '<agent name="Dentist" />\n<agent name="Email to Sam" />'
+
+
+def test_zero_open_cards_shows_none(isolated_data, monkeypatch, settings):
+    monkeypatch.setattr(settings, "agent_directory_open_cards", 0)  # [-0:] would have shown every one
+    get_agent_roster().ensure("Weekly Report")
+    ExecutionAgent("Weekly Report").record_tool_execution(
+        "gmail_create_draft", json.dumps({"recipient_email": "dana@company.com"}),
+        json.dumps({"successful": True, "data": {"id": "r-91bc44"}}))
+    assert render_agent_directory("hi") == '<agent name="Weekly Report" />'
+
+
+async def test_agents_used_counts_real_dispatches(isolated_data, fake_llm, captured_dispatches):
+    get_agent_roster().ensure("Email to Sam Lee")
+
+    def ia(call: LLMCall):
+        n = len(fake_llm.by_role("interaction"))
+        if n == 1:  # a near-duplicate name: held, nothing sent
+            return completion("", [tool_call("send_message_to_agent", "a1", agent_name="Reply to Sam Lee",
+                                             instructions="thursday works")])
+        if n == 2:
+            return completion("", [tool_call("send_message_to_agent", "a2", agent_name="email to sam lee",
+                                             instructions="thursday works")])
+        return completion("")
+
+    fake_llm.interaction = ia
+    result = await InteractionAgentRuntime().execute("tell sam lee thursday works")
+    await drain()
+    assert captured_dispatches == [("Email to Sam Lee", "thursday works")]
+    assert result.execution_agents_used == 1

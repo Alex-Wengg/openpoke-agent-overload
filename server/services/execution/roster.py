@@ -17,11 +17,14 @@ import json
 import os
 import sqlite3
 import threading
+import time
+import uuid
 from dataclasses import dataclass
 from html import unescape
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from ...config import get_settings
 from ...logging_config import logger
 from .facts import Fact, from_text, from_tool_call
 from .log_store import _slugify, get_execution_agent_logs
@@ -49,10 +52,20 @@ CREATE TABLE IF NOT EXISTS agent_facts (
     status TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL DEFAULT 'write',
     seq INTEGER NOT NULL,
+    updated REAL NOT NULL DEFAULT 0,
     PRIMARY KEY (key, kind, value)
 );
 CREATE INDEX IF NOT EXISTS idx_agent_facts_value ON agent_facts (kind, value);
 """
+
+
+def _now() -> float:
+    return time.time()
+
+
+def _stale_before() -> float:
+    """Open drafts untouched since this time count as abandoned (sent or deleted elsewhere)."""
+    return _now() - get_settings().agent_open_draft_days * 86400
 
 
 def agent_key(name: str) -> str:
@@ -110,14 +123,16 @@ class AgentRoster:
             return []
 
     def save(self) -> None:
-        """Rewrite roster.json atomically from the current names."""
-        tmp = self._roster_path.with_name(f".{self._roster_path.name}.tmp")
+        """Rewrite roster.json atomically from the current names (last writer wins)."""
+        # a temp file per write, so concurrent writers never share one
+        tmp = self._roster_path.with_name(f".{self._roster_path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
         try:
             self._roster_path.parent.mkdir(parents=True, exist_ok=True)
             tmp.write_text(json.dumps(self._agents, indent=2), encoding="utf-8")
             os.replace(tmp, self._roster_path)
         except Exception as exc:
             logger.warning(f"Failed to save roster.json: {exc}")
+            tmp.unlink(missing_ok=True)
 
     @staticmethod
     def _next_seq(conn: sqlite3.Connection) -> int:
@@ -226,23 +241,26 @@ class AgentRoster:
                                  (fact.status, fact.value))
                 conn.execute(
                     """
-                    INSERT INTO agent_facts (key, kind, value, label, status, source, seq)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO agent_facts (key, kind, value, label, status, source, seq, updated)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (key, kind, value) DO UPDATE SET
                         label = CASE WHEN excluded.label != '' THEN excluded.label ELSE label END,
                         status = CASE WHEN excluded.status != '' THEN excluded.status ELSE status END,
                         source = CASE WHEN excluded.source = 'write' THEN 'write' ELSE source END,
-                        seq = excluded.seq
+                        seq = excluded.seq,
+                        updated = excluded.updated
                     """,
-                    (key, fact.kind, fact.value, fact.label, fact.status, fact.source, seq),
+                    (key, fact.kind, fact.value, fact.label, fact.status, fact.source, seq, _now()),
                 )
+                # keep the newest facts per kind, plus open drafts that are not yet stale
                 conn.execute(
                     """
-                    DELETE FROM agent_facts WHERE key = ? AND kind = ? AND NOT (kind = 'draft' AND status = 'open')
+                    DELETE FROM agent_facts WHERE key = ? AND kind = ?
+                    AND NOT (kind = 'draft' AND status = 'open' AND updated >= ?)
                     AND seq NOT IN (SELECT seq FROM agent_facts WHERE key = ? AND kind = ?
                                     ORDER BY seq DESC LIMIT ?)
                     """,
-                    (key, fact.kind, key, fact.kind, FACTS_PER_KIND),
+                    (key, fact.kind, _stale_before(), key, fact.kind, FACTS_PER_KIND),
                 )
 
     def record_tool_facts(self, agent_name: str, tool_name: str, arguments: str, result: str) -> None:
@@ -252,26 +270,35 @@ class AgentRoster:
         """An agent finished a run: mark it most recently active and keep what it reported."""
         self._store_facts(agent_name, from_text(answer), ran=True)
 
+    @staticmethod
+    def _fact(row: sqlite3.Row, stale_before: float) -> Fact:
+        status = row["status"]
+        if row["kind"] == "draft" and status == "open" and row["updated"] < stale_before:
+            status = "stale"  # probably sent or deleted outside the agent's tools
+        return Fact(row["kind"], row["value"], row["label"], status, row["source"])
+
     def facts(self) -> Dict[str, List[Fact]]:
         """Every agent's facts by canonical name, newest first."""
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                "SELECT a.name, f.kind, f.value, f.label, f.status, f.source FROM agent_facts f "
+                "SELECT a.name, f.kind, f.value, f.label, f.status, f.source, f.updated FROM agent_facts f "
                 "JOIN agents a ON a.key = f.key ORDER BY f.seq DESC"
             ).fetchall()
+        stale_before = _stale_before()
         out: Dict[str, List[Fact]] = {}
         for r in rows:
-            out.setdefault(r["name"], []).append(Fact(r["kind"], r["value"], r["label"], r["status"], r["source"]))
+            out.setdefault(r["name"], []).append(self._fact(r, stale_before))
         return out
 
     def facts_for(self, agent_name: str) -> List[Fact]:
         """One agent's facts, newest first."""
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                "SELECT kind, value, label, status, source FROM agent_facts WHERE key = ? ORDER BY seq DESC",
+                "SELECT kind, value, label, status, source, updated FROM agent_facts WHERE key = ? ORDER BY seq DESC",
                 (agent_key(agent_name),),
             ).fetchall()
-        return [Fact(r["kind"], r["value"], r["label"], r["status"], r["source"]) for r in rows]
+        stale_before = _stale_before()
+        return [self._fact(r, stale_before) for r in rows]
 
     def owners(self, kind: str, value: str) -> List[str]:
         """Agents that acted on this draft, thread or contact (written, not just seen)."""

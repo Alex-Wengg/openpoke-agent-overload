@@ -12,6 +12,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, List, Optional
 
+_WRITE_TOOLS = frozenset({"gmail_create_draft", "gmail_execute_draft", "gmail_delete_draft",
+                          "gmail_reply_to_thread", "gmail_forward_email"})
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 _GMAIL_ID = re.compile(r"\b[0-9a-f]{16}\b")
 
@@ -53,6 +55,8 @@ def _find(obj: Any, *keys: str) -> Optional[str]:
 
 def from_tool_call(tool: str, arguments: str, result: str) -> List[Fact]:
     """Facts from one successful tool call (arguments and result as the runtime logs them)."""
+    if tool not in _WRITE_TOOLS:
+        return []  # reads and triggers own nothing here; triggers are read live from their store
     args = _json(arguments)
     res = _json(result)
     if not isinstance(args, dict) or res is None:
@@ -73,8 +77,6 @@ def from_tool_call(tool: str, arguments: str, result: str) -> List[Fact]:
         draft = str(args.get("draft_id") or "").strip()
         if draft:
             facts.append(Fact("draft", draft, status="sent" if tool == "gmail_execute_draft" else "deleted"))
-    elif tool not in ("gmail_reply_to_thread", "gmail_forward_email"):
-        return []  # reads and triggers own nothing here; triggers are read live from their store
     if thread:
         facts.append(Fact("thread", thread, subject))
     if to:

@@ -153,6 +153,7 @@ class InteractionAgentRuntime:
             response = await self._make_llm_call(system_prompt, messages)
             assistant_message = self._extract_assistant_message(response)
 
+            previous_text = summary.last_assistant_text
             assistant_content = (assistant_message.get("content") or "").strip()
             if assistant_content:
                 summary.last_assistant_text = assistant_content
@@ -174,12 +175,12 @@ class InteractionAgentRuntime:
             for tool_call in parsed_tool_calls:
                 summary.tool_names.append(tool_call.name)
 
-                if tool_call.name == "send_message_to_agent":
-                    agent_name = tool_call.arguments.get("agent_name")
-                    if isinstance(agent_name, str) and agent_name:
-                        summary.execution_agents.add(agent_name)
-
                 result = self._execute_tool(tool_call)
+
+                # count agents that were actually dispatched, under their canonical names
+                if tool_call.name == "send_message_to_agent" and result.success and isinstance(result.payload, dict):
+                    if result.payload.get("status") == "submitted" and result.payload.get("agent_name"):
+                        summary.execution_agents.add(result.payload["agent_name"])
 
                 if result.user_message:
                     summary.user_messages.append(result.user_message)
@@ -191,9 +192,11 @@ class InteractionAgentRuntime:
                 }
                 messages.append(tool_message)
 
-            # wait means "say nothing this turn": end the loop instead of asking again
+            # wait means "say nothing this turn": end the loop instead of asking again,
+            # and don't surface text written next to the wait as a reply
             if all(tool_call.name == "wait" for tool_call in parsed_tool_calls):
                 summary.waited = True
+                summary.last_assistant_text = previous_text
                 break
         else:
             raise RuntimeError("Reached tool iteration limit without final response")
@@ -413,8 +416,5 @@ class InteractionAgentRuntime:
 
         if summary.user_messages:
             return summary.user_messages[-1]
-
-        if summary.waited:  # text written next to a wait is reasoning, not a reply
-            return ""
 
         return summary.last_assistant_text

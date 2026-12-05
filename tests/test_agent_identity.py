@@ -109,3 +109,38 @@ def test_what_an_agent_reports_is_seen_not_owned(isolated_data):
     assert roster.owners("contact", "priya.nair@vercel.com") == []  # seen facts never gate creation
     record = {r.name: r for r in roster.records()}["Vercel Job Offer"]
     assert record.last_seq > before and record.runs == 1
+
+
+def test_old_open_drafts_go_stale(isolated_data, monkeypatch, settings):
+    # a draft sent or deleted in Gmail itself never reaches the agent's tools
+    from server.agents.interaction_agent.directory import render_agent_directory
+    from server.services.execution import roster as roster_module
+
+    clock = [1_000_000.0]
+    monkeypatch.setattr(roster_module, "_now", lambda: clock[0])
+    get_agent_roster().ensure("Weekly Report")
+    agent = ExecutionAgent("Weekly Report")
+    agent.record_tool_execution("gmail_create_draft", json.dumps({"recipient_email": "dana@company.com"}),
+                                json.dumps({"successful": True, "data": {"id": "r-1"}}))
+    assert render_agent_directory("hi").startswith('<agent name="Weekly Report">open draft r-1')
+
+    clock[0] += (settings.agent_open_draft_days + 1) * 86400
+    assert render_agent_directory("hi") == '<agent name="Weekly Report" />'
+    assert not any("r-1" in item for item in agent.open_items())
+
+
+def test_saving_leaves_no_temp_files(isolated_data):
+    roster = get_agent_roster()
+    roster.ensure("Dentist")
+    roster.ensure("Email to Sam")
+    assert not list((isolated_data / "execution_agents").glob(".roster.json*.tmp"))
+
+
+def test_open_items_find_reminders_under_another_spelling(isolated_data):
+    from server.services.triggers import get_trigger_service
+
+    get_agent_roster().ensure("Email to Sam")
+    trigger = get_trigger_service().create_trigger(agent_name="email to sam", payload="Follow up with Sam",
+                                                   start_time="2026-12-20T09:00:00")
+    items = ExecutionAgent("Email to Sam").open_items()
+    assert any(item.startswith(f"reminder {trigger.id}: Follow up with Sam") for item in items)

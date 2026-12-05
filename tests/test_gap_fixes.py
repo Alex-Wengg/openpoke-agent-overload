@@ -52,3 +52,20 @@ def test_prompt_only_names_tools_that_exist():
     assert "reacttomessage" not in SYSTEM_PROMPT  # upstream told the IA to use a tool it never had
     for name in ("send_message_to_agent", "send_message_to_user", "send_draft", "wait"):
         assert f"`{name}" in SYSTEM_PROMPT and name in tools
+
+
+async def test_text_from_before_a_wait_still_reaches_the_user(isolated_data, fake_llm, captured_dispatches):
+    from server.services.execution import get_agent_roster
+
+    get_agent_roster().ensure("Email to Sam")
+
+    def ia(call: LLMCall):
+        if len(fake_llm.by_role("interaction")) == 1:
+            return completion("Checking with Sam's thread now.",
+                              [tool_call("send_message_to_agent", "a1", agent_name="Email to Sam", instructions="check")])
+        return completion("(nothing new to say)", [tool_call("wait", "w1", reason="already told the user")])
+
+    fake_llm.interaction = ia
+    result = await InteractionAgentRuntime().execute("any news from sam?")
+    await drain()
+    assert result.response == "Checking with Sam's thread now."  # only the wait turn's own text is hidden

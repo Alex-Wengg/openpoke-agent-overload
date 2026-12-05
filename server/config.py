@@ -74,6 +74,7 @@ class Settings(BaseModel):
     agent_directory_limit: int = Field(default=_env_int("OPENPOKE_AGENT_DIRECTORY_LIMIT", 100))
     agent_directory_open_cards: int = Field(default=_env_int("OPENPOKE_AGENT_DIRECTORY_OPEN_CARDS", 10))
     agent_directory_matches: int = Field(default=_env_int("OPENPOKE_AGENT_DIRECTORY_MATCHES", 5))
+    agent_open_draft_days: int = Field(default=_env_int("OPENPOKE_OPEN_DRAFT_DAYS", 14))
 
     # Execution agents replay at most this many past requests (plus their open items)
     execution_history_requests: int = Field(default=_env_int("OPENPOKE_EXECUTION_HISTORY_REQUESTS", 10))
