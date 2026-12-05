@@ -1,0 +1,3 @@
+# Keep LF line endings on every platform: prompts and recorded requests are
+# hashed for eval replay, and a CRLF checkout would change every hash.
+* text=auto eol=lf

@@ -39,7 +39,7 @@ Why this shape:
 
 ## 3. How it was tested
 
-**Tests.** `make test` runs 45 tests with no network (a scripted fake model, fake Gmail, every data store in a temp dir) in under a second. They cover identity and migration, ownership facts, the bounded list and cards, the duplicate check, the memory cap, the smaller fixes below, and a full IA, execution agent, IA round trip. Run against upstream, 20 of the 31 tests that can load there fail (two files import modules upstream doesn't have).
+**Tests.** `make test` runs 52 tests with no network (a scripted fake model, fake Gmail, every data store in a temp dir) in under a second. They cover identity and migration, ownership facts, the bounded list and cards, the duplicate check, the memory cap, the smaller fixes below, and a full IA, execution agent, IA round trip. Run against upstream, 24 of the 35 tests that can load there fail (two files import modules upstream doesn't have).
 
 **Routing eval** (`evals/`). Deterministic worlds of 10, 200 and 1,000 agents: 8 agents the cases refer to (two Sams, agents whose names don't mention the person or reminder they own, an apostrophe in a name, open drafts, active reminders), look-alike agents from 200 up, and filler. Each world is written through the arm's own storage APIs and the same recording methods the runtime calls. Two history conditions: the owner's result line is still in the raw history, or it was folded into the summary. 11 scenarios in three phrasings each; every one needs an agent to act (reply, cancel, move, forward, send), so a turn that ends without a dispatch counts as a miss.
 
@@ -104,7 +104,7 @@ Flagged, not fixed:
 
 ```bash
 make setup          # venv with the server and dev dependencies (any Python 3.10+; PYTHON=... to choose)
-make test           # 45 tests, no network
+make test           # 52 tests, no network
 make eval           # mock routing eval, both arms, ~1 min, no key
 make eval-replay    # the recorded live runs, no key
 ANTHROPIC_API_KEY=... python evals/run.py --live anthropic:claude-haiku-5-5 --sizes 10,1000
