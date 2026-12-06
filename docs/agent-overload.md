@@ -39,7 +39,7 @@ Why this shape:
 
 ## 3. How it was tested
 
-**Tests.** `make test` runs 54 tests with no network (a scripted fake model, fake Gmail, every data store in a temp dir) in under a second. They cover identity and migration, ownership facts, the bounded list and cards, the duplicate check, the memory cap, the smaller fixes below, and a full IA, execution agent, IA round trip. Two end-to-end tests let the routed agent run through the real execution runtime: the owner pauses the reminder, and a duplicate agent cannot see it at all. Run against upstream, 26 of the 37 tests that can load there fail (two files import modules upstream doesn't have).
+**Tests.** `make test` runs 53 tests with no network (a scripted fake model, fake Gmail, every data store in a temp dir) in under a second. They cover identity and migration, ownership facts, the bounded list and cards, the duplicate check, the memory cap, the smaller fixes below, and a full IA, execution agent, IA round trip. Two end-to-end tests let the routed agent run through the real execution runtime: the owner pauses the reminder, and a duplicate agent cannot see it at all. Run against upstream, 25 of the 36 tests that can load there fail (two files import modules upstream doesn't have).
 
 **Routing eval** (`evals/`). Deterministic worlds of 10, 200 and 1,000 agents: 8 agents the cases refer to (two Sams, agents whose names don't mention the person or reminder they own, an apostrophe in a name, open drafts, active reminders), look-alike agents from 200 up, and filler. Each world is written through the arm's own storage APIs and the same recording methods the runtime calls. Two history conditions: the owner's result line is still in the raw history, or it was folded into the summary. 11 scenarios in three phrasings each; every one needs an agent to act (reply, cancel, move, forward, send), so a turn that ends without a dispatch counts as a miss.
 
@@ -97,7 +97,6 @@ Fixed, each with a test:
 
 - **Retired default model.** Every role was hard-coded to `anthropic/claude-sonnet-4`, which OpenRouter no longer serves, so a fresh install fails on every call. Default is now `anthropic/claude-sonnet-4.6`, and each role and the base URL can be set from the environment.
 - **`wait` leaked text.** The loop asked the model again after a wait-only turn and showed whatever came next.
-- **Gmail watcher looked back 10 months.** `newer_than:10m` means months in Gmail search; it now asks for `after:<epoch seconds>`.
 - **Phantom tool.** The prompt told the IA to use `reacttomessage`, which OpenPoke never defines.
 - **`roster.json`** was opened for writing before the lock was taken, and a parse error reset the roster to `[]`.
 - **Duplicated instruction and unlogged reminder runs** (see capped execution memory).
@@ -133,7 +132,7 @@ The cards buy the accuracy and the bounded list buys the cost. A bounded list wi
 
 ```bash
 make setup          # venv with the server and dev dependencies (any Python 3.10+; PYTHON=... to choose)
-make test           # 54 tests, no network
+make test           # 53 tests, no network
 make eval           # mock routing eval, both arms, a few minutes, no key
 make eval-replay    # every recorded live run, no key
 make eval-ablation  # section 8: one part switched off at a time (mock), no key
