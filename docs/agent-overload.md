@@ -25,7 +25,7 @@ Line numbers are for upstream `5b5f635`.
 
 | Part | Where | What it does |
 |---|---|---|
-| One identity per agent | `services/execution/roster.py` | Identity is the journal slug, so name variants and HTML-escaped names reach the existing agent. `agents.db` holds identity, activity order, a purpose (the first instruction, never rewritten, so it can't drift) and ownership facts. `roster.json` stays an upstream-compatible mirror, written atomically; names only it knows are imported on load, and an unreadable file is quarantined instead of resetting the roster to `[]`. |
+| One identity per agent | `services/execution/roster.py` | Identity is the journal slug, so name variants and HTML-escaped names reach the existing agent. `agents.db` holds identity, activity order, a purpose (the first instruction, never rewritten, so it can't drift) and ownership facts. `roster.json` stays an upstream-compatible mirror, written atomically; names only it knows are imported on load, and an unreadable file is quarantined. |
 | Ownership facts | `services/execution/facts.py`, `execution_agent/agent.py` | Recorded where the runtime already logs every tool call and final answer, from the full arguments and results: drafts (open on create, closed on send or delete; an open draft untouched for 14 days counts as stale, since it was probably sent or deleted in Gmail itself), threads and contacts written to, contacts and threads the agent reported. Reminders are read live from the trigger store. No model calls. |
 | Bounded agent list with cards | `interaction_agent/directory.py` | Agents matching the incoming message (rare terms weigh more), then agents owning an open draft or active reminder, then the most recently active, up to 100. Matched and open-item agents carry a short card; the rest stay bare names, so a small roster renders like upstream. An old agent comes back as soon as the user mentions its person, thread or reminder. |
 | Duplicate check before creating | `interaction_agent/tools.py` | A new name is held if an existing agent already acted on a draft, thread or contact in the request, or has a near-identical name. The tool returns `needs_confirmation` with the candidates and creates nothing. Held at most once per name per turn; `create_new` is parsed strictly (`"false"` is false). |
@@ -97,16 +97,13 @@ Fixed, each with a test:
 
 - **Retired default model.** Every role was hard-coded to `anthropic/claude-sonnet-4`, which OpenRouter no longer serves, so a fresh install fails on every call. Default is now `anthropic/claude-sonnet-4.6`, and each role and the base URL can be set from the environment.
 - **`wait` leaked text.** The loop asked the model again after a wait-only turn and showed whatever came next.
-- **Phantom tool.** The prompt told the IA to use `reacttomessage`, which OpenPoke never defines.
-- **`roster.json`** was opened for writing before the lock was taken, and a parse error reset the roster to `[]`.
 - **Duplicated instruction and unlogged reminder runs** (see capped execution memory).
 
 Flagged, not fixed:
 
-- **Open on the LAN.** The server binds `0.0.0.0` with CORS `*` and no auth, while holding Gmail access. A fix needs a token or a localhost bind plus matching changes in the six Next.js proxy routes.
 - **Sends are gated by prompt text only.** "Show drafts before sending" is an instruction, not a check; email text reaches agents that can reply and forward. A code-level approval (a pending action approved on a user turn) is the fix.
 - **Fan-in.** One global result batch and no serialization of IA turns from user messages, agent results, reminders and the watcher.
-- **Smaller:** the Gmail account is forgotten on restart; the scheduler overwrites an agent's edit to its own reminder made during that reminder's run; DST is wrong for recurring reminders created in UTC+0 zones; the log formatter drops every `extra=` field.
+- **Scheduler overwrite.** If an agent snoozes or reschedules its own reminder during that reminder's run, the scheduler then writes back the record it loaded before the run, so a snoozed one-off reminder is marked completed and never fires (a pause survives). The fix is to re-read the row after the run and advance it only if the agent didn't change it.
 
 ## 8. Additional checks
 
