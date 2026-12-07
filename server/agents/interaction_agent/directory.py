@@ -27,7 +27,7 @@ from ...config import get_settings
 from ...logging_config import logger
 from ...services.execution import get_agent_roster
 from ...services.execution.facts import Fact, describe as _describe, describe_reminder as _reminder, from_text
-from ...services.execution.roster import AgentRecord, agent_key
+from ...services.execution.roster import AgentRecord, agent_key, plain_name
 from ...services.triggers import get_trigger_service
 
 _TERM = re.compile(r"[a-z0-9]+")
@@ -58,9 +58,10 @@ def _terms(text: str) -> set:
 
 
 def _attr(name: str) -> str:
-    # Escape only what would break the attribute. Apostrophes stay as written,
-    # so the name the model copies back is the agent's real name.
-    return escape(name, quote=False).replace('"', "&quot;")
+    # Escape only what would break the attribute. Apostrophes stay as written, and a
+    # name an older checkout stored escaped is shown plain, so what the model copies
+    # back resolves to the agent.
+    return escape(plain_name(name), quote=False).replace('"', "&quot;")
 
 
 def _active_reminders(records: Sequence[AgentRecord]) -> Dict[str, List[str]]:

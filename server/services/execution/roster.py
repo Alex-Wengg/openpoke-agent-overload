@@ -68,8 +68,16 @@ def _stale_before() -> float:
     return _now() - get_settings().agent_open_draft_days * 86400
 
 
+def plain_name(name: str) -> str:
+    """The name with HTML escaping undone, however many times it was applied."""
+    text = name or ""
+    while (unescaped := unescape(text)) != text:
+        text = unescaped
+    return text
+
+
 def agent_key(name: str) -> str:
-    return _slugify(unescape(name or "").strip())
+    return _slugify(plain_name(name).strip())
 
 
 @dataclass(frozen=True)
@@ -136,7 +144,10 @@ class AgentRoster:
 
     @staticmethod
     def _next_seq(conn: sqlite3.Connection) -> int:
-        return conn.execute("SELECT COALESCE(MAX(last_seq), 0) + 1 FROM agents").fetchone()[0]
+        return conn.execute(
+            "SELECT COALESCE(MAX(s), 0) + 1 FROM "
+            "(SELECT MAX(last_seq) AS s FROM agents UNION ALL SELECT MAX(seq) FROM agent_facts)"
+        ).fetchone()[0]
 
     def load(self) -> None:
         """Refresh names from the database, importing any names only roster.json knows."""
@@ -146,6 +157,8 @@ class AgentRoster:
                 known = {row["key"] for row in conn.execute("SELECT key FROM agents")}
                 for name in mirror:
                     key = agent_key(name)
+                    if key in RESERVED_KEYS:
+                        continue  # an older checkout let the model name an agent "" or after a tool journal
                     if key not in known:  # first spelling wins; slug twins already share a journal
                         seq = self._next_seq(conn)
                         conn.execute(
@@ -185,12 +198,12 @@ class AgentRoster:
                 return existing, False
             if self.is_reserved(name):
                 raise ValueError(f"'{name}' is not a usable agent name")
-            clean = unescape(name).strip()
+            clean = plain_name(name).strip()
             with self._connect() as conn:
                 seq = self._next_seq(conn)
                 conn.execute(
                     "INSERT INTO agents (key, name, purpose, created_seq, last_seq) VALUES (?, ?, ?, ?, ?)",
-                    (agent_key(clean), clean, (purpose or "").strip()[:PURPOSE_CHARS], seq, seq),
+                    (agent_key(name), clean, (purpose or "").strip()[:PURPOSE_CHARS], seq, seq),
                 )
             self._agents.append(clean)
             self.save()
@@ -257,8 +270,8 @@ class AgentRoster:
                     """
                     DELETE FROM agent_facts WHERE key = ? AND kind = ?
                     AND NOT (kind = 'draft' AND status = 'open' AND updated >= ?)
-                    AND seq NOT IN (SELECT seq FROM agent_facts WHERE key = ? AND kind = ?
-                                    ORDER BY seq DESC LIMIT ?)
+                    AND rowid NOT IN (SELECT rowid FROM agent_facts WHERE key = ? AND kind = ?
+                                      ORDER BY seq DESC, rowid DESC LIMIT ?)
                     """,
                     (key, fact.kind, _stale_before(), key, fact.kind, FACTS_PER_KIND),
                 )
@@ -282,7 +295,7 @@ class AgentRoster:
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 "SELECT a.name, f.kind, f.value, f.label, f.status, f.source, f.updated FROM agent_facts f "
-                "JOIN agents a ON a.key = f.key ORDER BY f.seq DESC"
+                "JOIN agents a ON a.key = f.key ORDER BY f.seq DESC, f.rowid DESC"
             ).fetchall()
         stale_before = _stale_before()
         out: Dict[str, List[Fact]] = {}
@@ -294,7 +307,7 @@ class AgentRoster:
         """One agent's facts, newest first."""
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                "SELECT kind, value, label, status, source, updated FROM agent_facts WHERE key = ? ORDER BY seq DESC",
+                "SELECT kind, value, label, status, source, updated FROM agent_facts WHERE key = ? ORDER BY seq DESC, rowid DESC",
                 (agent_key(agent_name),),
             ).fetchall()
         stale_before = _stale_before()

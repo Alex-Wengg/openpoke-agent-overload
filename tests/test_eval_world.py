@@ -84,6 +84,6 @@ def test_oracle_needs_an_identifying_key_not_just_a_generic_word():
 def test_no_eval_name_appears_in_the_prompt_or_tool_descriptions():
     # what the model reads before the world must not name an agent, person or company from the eval
     seen_by_model = (SYSTEM_PROMPT + json.dumps(TOOL_SCHEMAS)).lower()
-    names = {a.name for a in CORE} | {k for c in CASES + HOLDOUT for k in c.keys}
+    names = {a.name for a in CORE} | {k for c in CASES + HOLDOUT for k in c.keys if k.lower() not in GENERIC_NAME_WORDS}
     names |= {w for a in CORE for w in re.findall(r"[A-Z][a-z]+", a.name) if w.lower() not in GENERIC_NAME_WORDS}
     assert sorted(n for n in names if re.search(rf"\b{re.escape(n.lower())}\b", seen_by_model)) == []

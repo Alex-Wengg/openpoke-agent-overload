@@ -142,7 +142,7 @@ def send_message_to_agent(agent_name: str, instructions: str, create_new: Any = 
     roster = get_agent_roster()
     roster.load()
     canonical = roster.resolve(agent_name)
-    is_new = canonical is None
+    is_new = not canonical
 
     if is_new:
         if roster.is_reserved(agent_name):

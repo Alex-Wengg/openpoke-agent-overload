@@ -37,14 +37,38 @@ def test_names_render_without_html_entities(isolated_data):
 
 def test_hidden_agent_resurfaces_when_its_contact_is_mentioned(isolated_data, settings):
     roster = get_agent_roster()
-    roster.ensure("Vercel Job Offer", purpose="Find the Vercel offer email and tell me the deadline.")
-    ExecutionAgent("Vercel Job Offer").record_response("Offer from Priya Nair (priya.nair@vercel.com): due Dec 9.")
+    roster.ensure("Halcyon Job Offer", purpose="Find the Halcyon offer email and tell me the deadline.")
+    ExecutionAgent("Halcyon Job Offer").record_response("Offer from Priya Nair (priya.nair@halcyon.com): due Dec 9.")
     _padding(settings.agent_directory_limit + 50)  # pushes it out of the recent list
 
-    assert 'name="Vercel Job Offer"' not in render_agent_directory("any news on the invoices?")
+    assert 'name="Halcyon Job Offer"' not in render_agent_directory("any news on the invoices?")
     block = render_agent_directory("what time did priya want to do the call?")
-    assert '<agent name="Vercel Job Offer">priya.nair@vercel.com' in block
-    assert f'<hidden_agents count="{51}" />' in block  # limit - 1 recent + 1 match shown
+    assert '<agent name="Halcyon Job Offer">priya.nair@halcyon.com' in block
+    assert f'<hidden_agents count="{51}" />' in block  # 151 agents, limit shown (99 recent + the match)
+
+
+def test_rare_terms_outrank_common_ones_and_plurals_fold(isolated_data, monkeypatch, settings):
+    roster = get_agent_roster()
+    roster.ensure("Flight Receipts Search", purpose="Find my United flight receipt for the Denver trip.")
+    roster.ensure("Halcyon Job Offer", purpose="Find the Halcyon offer email and tell me the deadline.")
+    ExecutionAgent("Halcyon Job Offer").record_response("Offer from Priya Nair (priya.nair@halcyon.com).")
+    _padding(settings.agent_directory_limit + 50)  # every padding purpose says "chase invoice ... vendor"
+
+    # "receipts" matches the purpose word "receipt"; nothing else in the message matches anything
+    assert '<agent name="Flight Receipts Search">' in render_agent_directory("where are my receipts")
+
+    # one match slot: "priya" (one agent) must beat "chase" + "invoice" (150 agents each)
+    monkeypatch.setattr(settings, "agent_directory_matches", 1)
+    block = render_agent_directory("chase priya about the invoice")
+    assert '<agent name="Halcyon Job Offer">' in block
+    assert block.count("</agent>") == 1
+
+
+def test_reminder_under_another_spelling_shows_on_the_owners_card(isolated_data):
+    get_agent_roster().ensure("Email to Sam")
+    trigger = get_trigger_service().create_trigger(agent_name="email to sam", payload="Follow up with Sam",
+                                                   start_time="2026-12-20T09:00:00")
+    assert f'<agent name="Email to Sam">reminder {trigger.id}: Follow up with Sam' in render_agent_directory("hi")
 
 
 def test_open_drafts_and_active_reminders_get_cards(isolated_data):
