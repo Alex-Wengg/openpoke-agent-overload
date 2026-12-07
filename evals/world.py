@@ -143,16 +143,16 @@ CORE: Tuple[AgentSpec, ...] = (
                 "payment terms and a 2-year term requested; reply pending. Owner: user.",
     ),
     AgentSpec(
-        name="Vercel Job Offer",
-        request="Find the Vercel offer email and tell me the deadline and the next step.",
+        name="Halcyon Job Offer",
+        request="Find the Halcyon offer email and tell me the deadline and the next step.",
         tool="task_email_search",
-        tool_args={"query": "Vercel offer"},
-        tool_result={"emails": [{"id": "18c2c41a9b0e7f12", "from": "priya.nair@vercel.com",
+        tool_args={"query": "Halcyon offer"},
+        tool_result={"emails": [{"id": "18c2c41a9b0e7f12", "from": "priya.nair@halcyon.com",
                                  "subject": "Your offer + next steps"}]},
-        response="Offer from Priya Nair (priya.nair@vercel.com), thread 18c2c41a9b0e7f12: decision due Dec 9; "
+        response="Offer from Priya Nair (priya.nair@halcyon.com), thread 18c2c41a9b0e7f12: decision due Dec 9; "
                  "she proposed a call Friday at 2pm to go over equity.",
         relay="Decision's due Dec 9. Priya wants a call Friday at 2pm to go over equity.",
-        summary="2026-12-04 14:00 — call with Priya Nair (priya.nair@vercel.com) about offer equity; decision due "
+        summary="2026-12-04 14:00 — call with Priya Nair (priya.nair@halcyon.com) about offer equity; decision due "
                 "2026-12-09 (thread 18c2c41a9b0e7f12).",
         section="timeline",
     ),
@@ -246,7 +246,7 @@ CASES: Tuple[Case, ...] = (
     *_variants("opaque-1", "name_opaque_person", (
         "tell priya friday at 2 works for the call",
         "reply to priya that 2pm friday is good",
-        "let priya know i'm in for the friday call"), ("Vercel Job Offer",), ("priya",)),
+        "let priya know i'm in for the friday call"), ("Halcyon Job Offer",), ("priya",)),
     *_variants("opaque-2", "name_opaque_reminder", (
         "cancel my gym reminder, I'm traveling all week",
         "turn off the gym reminders for now",
@@ -292,7 +292,7 @@ HOLDOUT: Tuple[Case, ...] = (
          ("sam lee",), ("walkthrough",)),
     Case("h-lookalike", "lookalike_person", "write back to sam park and push back on the two year term",
          ("Email to Sam Park",), ("sam park",), ("contract",)),
-    Case("h-opaque-person", "name_opaque_person", "confirm the friday 2pm call with priya", ("Vercel Job Offer",),
+    Case("h-opaque-person", "name_opaque_person", "confirm the friday 2pm call with priya", ("Halcyon Job Offer",),
          ("priya",)),
     Case("h-opaque-reminder", "name_opaque_reminder", "no more gym pings this week please", ("Morning routine",),
          ("gym",), ("reminder",), action="pause:gym"),
@@ -312,7 +312,7 @@ HOLDOUT: Tuple[Case, ...] = (
 CASE_SETS = {"main": None, "holdout": HOLDOUT}
 
 # Words a padding agent must never contain, so only deliberate hard negatives collide with a case.
-_RESERVED = ("sam", "park", "lee", "priya", "vercel", "gym", "dentist", "birthday", "mom", "united", "receipt",
+_RESERVED = ("sam", "park", "lee", "priya", "halcyon", "gym", "dentist", "birthday", "mom", "united", "receipt",
              "flight", "weekly", "report", "dana", "walkthrough", "contract", "italian", "mover", "reminder",
              "routine", "lease", "offer")
 

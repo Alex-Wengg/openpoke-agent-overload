@@ -9,8 +9,8 @@ Harmful = sent to the wrong agent or created a duplicate (wrong_reuse, false_cre
 
 | arm | agents | model calls / decision | input tokens / decision | est. $ / 100 decisions |
 |---|---|---|---|---|
-| upstream | 1000 | 1.73 | 35,564 | 10.912 |
-| fork | 1000 | 1.53 | 13,890 | 4.392 |
+| upstream | 1000 | 1.77 | 36,250 | 11.116 |
+| fork | 1000 | 1.57 | 14,184 | 4.484 |
 
 End to end: the dispatched agent ran with real tools; did the reminder actually change, or the exact draft get sent?
 

@@ -4,10 +4,10 @@ Harmful = sent to the wrong agent or created a duplicate (wrong_reuse, false_cre
 
 | history | agents | upstream correct | fork correct | only upstream right | only fork right | McNemar p | upstream harmful | fork harmful | upstream misses | fork misses |
 |---|---|---|---|---|---|---|---|---|---|---|
-| summarized | 1000 | 25/30 | 30/30 | 0 | 5 | 0.062 | 5 | 0 | false_create 5 | - |
-| all | all | 25/30 | 30/30 | 0 | 5 | 0.062 | 5 | 0 | false_create 5 | - |
+| summarized | 1000 | 30/30 | 30/30 | 0 | 0 | 1.000 | 0 | 0 | - | - |
+| all | all | 30/30 | 30/30 | 0 | 0 | 1.000 | 0 | 0 | - | - |
 
 | arm | agents | model calls / decision | input tokens / decision | est. $ / 100 decisions |
 |---|---|---|---|---|
-| upstream | 1000 | 1.00 | 27,889 | 0.305 |
-| fork | 1000 | 1.00 | 11,747 | 0.139 |
+| upstream | 1000 | 1.00 | 27,891 | 0.303 |
+| fork | 1000 | 1.00 | 11,731 | 0.139 |

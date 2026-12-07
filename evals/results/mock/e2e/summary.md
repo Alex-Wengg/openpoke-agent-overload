@@ -15,9 +15,9 @@
 
 | agents | upstream first-call chars | fork first-call chars |
 |---|---|---|
-| 10 | 20365 | 21752 |
-| 200 | 32375 | 30067 |
-| 1000 | 69825 | 30159 |
+| 10 | 20367 | 21728 |
+| 200 | 32377 | 30042 |
+| 1000 | 69827 | 30134 |
 
 End to end: the dispatched agent ran with real tools; did the reminder actually change, or the exact draft get sent?
 

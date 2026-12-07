@@ -5,14 +5,14 @@ Harmful = sent to the wrong agent or created a duplicate (wrong_reuse, false_cre
 | history | agents | upstream correct | fork correct | only upstream right | only fork right | McNemar p | upstream harmful | fork harmful | upstream misses | fork misses |
 |---|---|---|---|---|---|---|---|---|---|---|
 | in_window | 10 | 33/33 | 33/33 | 0 | 0 | 1.000 | 0 | 0 | - | - |
-| in_window | 1000 | 33/33 | 32/33 | 1 | 0 | 1.000 | 0 | 0 | - | ask 1 |
-| summarized | 10 | 29/30 | 30/30 | 0 | 1 | 1.000 | 0 | 0 | ask 1 | - |
-| summarized | 1000 | 25/30 | 30/30 | 0 | 5 | 0.062 | 5 | 0 | false_create 5 | - |
-| all | all | 120/126 | 125/126 | 1 | 6 | 0.125 | 5 | 0 | ask 1, false_create 5 | ask 1 |
+| in_window | 1000 | 32/33 | 33/33 | 0 | 1 | 1.000 | 0 | 0 | ask 1 | - |
+| summarized | 10 | 28/30 | 30/30 | 0 | 2 | 0.500 | 0 | 0 | ask 2 | - |
+| summarized | 1000 | 30/30 | 30/30 | 0 | 0 | 1.000 | 0 | 0 | - | - |
+| all | all | 123/126 | 126/126 | 0 | 3 | 0.250 | 0 | 0 | ask 3 | - |
 
 | arm | agents | model calls / decision | input tokens / decision | est. $ / 100 decisions |
 |---|---|---|---|---|
-| upstream | 10 | 1.02 | 7,490 | 0.097 |
-| upstream | 1000 | 1.00 | 27,879 | 0.303 |
-| fork | 10 | 1.00 | 7,874 | 0.099 |
-| fork | 1000 | 1.02 | 11,892 | 0.140 |
+| upstream | 10 | 1.03 | 7,633 | 0.098 |
+| upstream | 1000 | 1.02 | 28,342 | 0.307 |
+| fork | 10 | 1.00 | 7,860 | 0.099 |
+| fork | 1000 | 1.00 | 11,680 | 0.138 |

@@ -1,6 +1,6 @@
 # OpenPoke 🌴
 
-> **This fork: agent overload.** Upstream shows the interaction agent every execution agent by bare name on every call, and once the conversation summary folds away which agent did what, follow-ups go to the wrong agent or to a new duplicate. This fork gives each agent one identity, records what each agent owns from its own tool calls, shows a bounded list with ownership cards, checks for an existing owner before creating an agent, and caps execution-agent history. Live on Claude Haiku 5.5 and Sonnet 4.6: no request sent to the wrong agent or a new duplicate in 156 decisions, vs 6 upstream; at 1,000 agents the interaction agent's input drops 57%.
+> **This fork: agent overload.** Upstream shows the interaction agent every execution agent by bare name on every call, and once the conversation summary folds away which agent did what, follow-ups go to the wrong agent or to a new duplicate. This fork gives each agent one identity, records what each agent owns from its own tool calls, shows a bounded list with ownership cards, checks for an existing owner before creating an agent, and caps execution-agent history. Live on Claude Haiku 5.5 and Sonnet 4.6: no request sent to the wrong agent or a new duplicate in 196 decisions, vs 3 upstream; at 1,000 agents the interaction agent's input drops 59%.
 >
 > Write-up: [docs/agent-overload.md](docs/agent-overload.md). Reproduce with `make setup test eval eval-replay` (no API key needed).
 

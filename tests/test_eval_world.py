@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import sys
 from pathlib import Path
 
@@ -10,7 +12,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "evals"))
 
 import mocks  # noqa: E402
-from world import CASES, NEW, TAIL_ENTRIES, build_world  # noqa: E402
+from server.agents.interaction_agent.agent import SYSTEM_PROMPT  # noqa: E402
+from server.agents.interaction_agent.tools import TOOL_SCHEMAS  # noqa: E402
+from world import CASES, CORE, HOLDOUT, NEW, TAIL_ENTRIES, build_world  # noqa: E402
+
+GENERIC_NAME_WORDS = {"email", "to", "reminder", "report", "weekly", "offer", "job", "routine", "morning",
+                      "search", "flight", "receipts", "receipt", "booking", "dinner", "birthday", "draft"}
 
 
 @pytest.mark.parametrize("n_agents", [10, 200, 1000])
@@ -72,3 +79,11 @@ def test_oracle_needs_an_identifying_key_not_just_a_generic_word():
     calls = reply["choices"][0]["message"]["tool_calls"]
     dispatched = [c for c in calls if c["function"]["name"] == "send_message_to_agent"]
     assert "Dentist Reminder" not in dispatched[0]["function"]["arguments"]
+
+
+def test_no_eval_name_appears_in_the_prompt_or_tool_descriptions():
+    # what the model reads before the world must not name an agent, person or company from the eval
+    seen_by_model = (SYSTEM_PROMPT + json.dumps(TOOL_SCHEMAS)).lower()
+    names = {a.name for a in CORE} | {k for c in CASES + HOLDOUT for k in c.keys}
+    names |= {w for a in CORE for w in re.findall(r"[A-Z][a-z]+", a.name) if w.lower() not in GENERIC_NAME_WORDS}
+    assert sorted(n for n in names if re.search(rf"\b{re.escape(n.lower())}\b", seen_by_model)) == []
