@@ -2,13 +2,17 @@
 
 import asyncio
 import json
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Optional
 
+from ...config import get_settings
 from ...logging_config import logger
 from ...services.conversation import get_conversation_log
-from ...services.execution import get_agent_roster, get_execution_agent_logs
+from ...services.execution import get_agent_roster
+from ...services.execution.roster import agent_key
 from ..execution_agent.batch_manager import ExecutionBatchManager
+from .directory import owner_candidates
 
 
 @dataclass
@@ -26,15 +30,19 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "send_message_to_agent",
-            "description": "Deliver instructions to a specific execution agent. Creates a new agent if the name doesn't exist in the roster, or reuses an existing one.",
+            "description": "Deliver instructions to a specific execution agent. Reuses the agent with that name, or creates a new agent if no agent has it.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "agent_name": {
                         "type": "string",
-                        "description": "Human-readable agent name describing its purpose (e.g., 'Vercel Job Offer', 'Email to Sharanjeet'). This name will be used to identify and potentially reuse the agent."
+                        "description": "Use an existing agent's exact name to continue its work. For new work, name the person or ongoing topic (e.g., 'Email to Sharanjeet', 'Vercel Job Offer'), not a single action."
                     },
                     "instructions": {"type": "string", "description": "Instructions for the agent to execute."},
+                    "create_new": {
+                        "type": "boolean",
+                        "description": "Set true only to start a new agent after this tool reported that an existing agent already owns this person, thread or draft.",
+                    },
                 },
                 "required": ["agent_name", "instructions"],
                 "additionalProperties": False,
@@ -108,29 +116,70 @@ TOOL_SCHEMAS = [
 _EXECUTION_BATCH_MANAGER = ExecutionBatchManager()
 
 
-# Create or reuse execution agent and dispatch instructions asynchronously
-def send_message_to_agent(agent_name: str, instructions: str) -> ToolResult:
+# New agent names held by the owner check during the current interaction-agent turn
+_OWNER_CHECKED: ContextVar[Optional[set]] = ContextVar("openpoke_owner_checked", default=None)
+
+
+def begin_turn():
+    """Start an interaction-agent turn: the owner check holds each new name at most once per turn."""
+    return _OWNER_CHECKED.set(set())
+
+
+def end_turn(token) -> None:
+    _OWNER_CHECKED.reset(token)
+
+
+def _flag(value: Any) -> bool:
+    """Strict boolean: models sometimes send "false" as a string, which bool() reads as True."""
+    if isinstance(value, bool):
+        return value
+    return isinstance(value, str) and value.strip().lower() in ("true", "1", "yes")
+
+
+# Resolve the agent, check new names against existing owners, and dispatch asynchronously
+def send_message_to_agent(agent_name: str, instructions: str, create_new: Any = False) -> ToolResult:
     """Send instructions to an execution agent."""
     roster = get_agent_roster()
     roster.load()
-    existing_agents = set(roster.get_agents())
-    is_new = agent_name not in existing_agents
+    canonical = roster.resolve(agent_name)
+    is_new = not canonical
 
     if is_new:
-        roster.add_agent(agent_name)
-
-    get_execution_agent_logs().record_request(agent_name, instructions)
+        if roster.is_reserved(agent_name):
+            return ToolResult(
+                success=False,
+                payload={"error": f"'{agent_name}' is not a usable agent name; name the person or topic instead."},
+            )
+        checked = _OWNER_CHECKED.get()
+        key = agent_key(agent_name)
+        if get_settings().agent_owner_check and not _flag(create_new) and (checked is None or key not in checked):
+            candidates = owner_candidates(agent_name, instructions)
+            if candidates:
+                if checked is not None:
+                    checked.add(key)
+                logger.info(f"Held new agent '{agent_name}': existing owners {[n for n, _ in candidates]}")
+                return ToolResult(
+                    success=True,
+                    payload={
+                        "status": "needs_confirmation",
+                        "requested_agent_name": agent_name,
+                        "existing_agents": [{"agent_name": name, "why": why} for name, why in candidates],
+                        "next_step": "Nothing was sent. If this continues work one of these agents owns, resend "
+                                     "to that agent_name; otherwise resend with create_new set to true.",
+                    },
+                )
+        canonical, _ = roster.ensure(agent_name, purpose=instructions)
 
     action = "Created" if is_new else "Reused"
-    logger.info(f"{action} agent: {agent_name}")
+    logger.info(f"{action} agent: {canonical}")
 
     async def _execute_async() -> None:
         try:
-            result = await _EXECUTION_BATCH_MANAGER.execute_agent(agent_name, instructions)
+            result = await _EXECUTION_BATCH_MANAGER.execute_agent(canonical, instructions)
             status = "SUCCESS" if result.success else "FAILED"
-            logger.info(f"Agent '{agent_name}' completed: {status}")
+            logger.info(f"Agent '{canonical}' completed: {status}")
         except Exception as exc:  # pragma: no cover - defensive
-            logger.error(f"Agent '{agent_name}' failed: {str(exc)}")
+            logger.error(f"Agent '{canonical}' failed: {str(exc)}")
 
     try:
         loop = asyncio.get_running_loop()
@@ -144,7 +193,7 @@ def send_message_to_agent(agent_name: str, instructions: str) -> ToolResult:
         success=True,
         payload={
             "status": "submitted",
-            "agent_name": agent_name,
+            "agent_name": canonical,
             "new_agent_created": is_new,
         },
     )

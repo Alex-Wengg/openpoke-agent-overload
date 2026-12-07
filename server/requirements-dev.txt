@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest==9.2.0
+pytest-asyncio==1.5.0
+anthropic==2.17.0  # evals: live runs against the Claude API

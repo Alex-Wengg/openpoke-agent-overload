@@ -1,0 +1,5 @@
+# Keep LF line endings on every platform: prompts and recorded requests are
+# hashed for eval replay, and a CRLF checkout would change every hash.
+* text=auto eol=lf
+# Recorded eval output: collapsed in GitHub diffs so review starts with the code.
+evals/results/** linguist-generated=true

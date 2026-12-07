@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set
 
 from .agent import build_system_prompt, prepare_message_with_history
-from .tools import ToolResult, get_tool_schemas, handle_tool_call
+from .tools import ToolResult, begin_turn, end_turn, get_tool_schemas, handle_tool_call
 from ...config import get_settings
 from ...services.conversation import get_conversation_log, get_working_memory_log
 from ...openrouter_client import request_chat_completion
@@ -39,6 +39,7 @@ class _LoopSummary:
     user_messages: List[str] = field(default_factory=list)
     tool_names: List[str] = field(default_factory=list)
     execution_agents: Set[str] = field(default_factory=set)
+    waited: bool = False
 
 
 class InteractionAgentRuntime:
@@ -139,12 +140,20 @@ class InteractionAgentRuntime:
     ) -> _LoopSummary:
         """Iteratively query the LLM until it issues a final response."""
 
+        turn = begin_turn()
+        try:
+            return await self._loop(system_prompt, messages)
+        finally:
+            end_turn(turn)
+
+    async def _loop(self, system_prompt: str, messages: List[Dict[str, Any]]) -> _LoopSummary:
         summary = _LoopSummary()
 
         for iteration in range(self.MAX_TOOL_ITERATIONS):
             response = await self._make_llm_call(system_prompt, messages)
             assistant_message = self._extract_assistant_message(response)
 
+            previous_text = summary.last_assistant_text
             assistant_content = (assistant_message.get("content") or "").strip()
             if assistant_content:
                 summary.last_assistant_text = assistant_content
@@ -166,12 +175,12 @@ class InteractionAgentRuntime:
             for tool_call in parsed_tool_calls:
                 summary.tool_names.append(tool_call.name)
 
-                if tool_call.name == "send_message_to_agent":
-                    agent_name = tool_call.arguments.get("agent_name")
-                    if isinstance(agent_name, str) and agent_name:
-                        summary.execution_agents.add(agent_name)
-
                 result = self._execute_tool(tool_call)
+
+                # count agents that were actually dispatched, under their canonical names
+                if tool_call.name == "send_message_to_agent" and result.success and isinstance(result.payload, dict):
+                    if result.payload.get("status") == "submitted" and result.payload.get("agent_name"):
+                        summary.execution_agents.add(result.payload["agent_name"])
 
                 if result.user_message:
                     summary.user_messages.append(result.user_message)
@@ -182,6 +191,13 @@ class InteractionAgentRuntime:
                     "content": self._format_tool_result(tool_call, result),
                 }
                 messages.append(tool_message)
+
+            # wait means "say nothing this turn": end the loop instead of asking again,
+            # and don't surface text written next to the wait as a reply
+            if all(tool_call.name == "wait" for tool_call in parsed_tool_calls):
+                summary.waited = True
+                summary.last_assistant_text = previous_text
+                break
         else:
             raise RuntimeError("Reached tool iteration limit without final response")
 

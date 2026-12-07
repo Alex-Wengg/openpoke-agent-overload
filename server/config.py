@@ -29,6 +29,7 @@ _load_env_file()
 
 
 DEFAULT_APP_NAME = "OpenPoke Server"
+DEFAULT_MODEL = os.getenv("OPENPOKE_MODEL", "anthropic/claude-sonnet-4.6")
 DEFAULT_APP_VERSION = "0.3.0"
 
 
@@ -50,12 +51,14 @@ class Settings(BaseModel):
     server_host: str = Field(default=os.getenv("OPENPOKE_HOST", "0.0.0.0"))
     server_port: int = Field(default=_env_int("OPENPOKE_PORT", 8001))
 
-    # LLM model selection
-    interaction_agent_model: str = Field(default="anthropic/claude-sonnet-4")
-    execution_agent_model: str = Field(default="anthropic/claude-sonnet-4")
-    execution_agent_search_model: str = Field(default="anthropic/claude-sonnet-4")
-    summarizer_model: str = Field(default="anthropic/claude-sonnet-4")
-    email_classifier_model: str = Field(default="anthropic/claude-sonnet-4")
+    # LLM model selection. anthropic/claude-sonnet-4 (the old hard-coded default) is
+    # no longer served on OpenRouter; every role can be overridden from the env.
+    interaction_agent_model: str = Field(default=os.getenv("OPENPOKE_INTERACTION_MODEL", DEFAULT_MODEL))
+    execution_agent_model: str = Field(default=os.getenv("OPENPOKE_EXECUTION_MODEL", DEFAULT_MODEL))
+    execution_agent_search_model: str = Field(default=os.getenv("OPENPOKE_SEARCH_MODEL", DEFAULT_MODEL))
+    summarizer_model: str = Field(default=os.getenv("OPENPOKE_SUMMARIZER_MODEL", DEFAULT_MODEL))
+    email_classifier_model: str = Field(default=os.getenv("OPENPOKE_CLASSIFIER_MODEL", DEFAULT_MODEL))
+    llm_base_url: str = Field(default=os.getenv("OPENPOKE_LLM_BASE_URL", "https://openrouter.ai/api/v1"))
 
     # Credentials / integrations
     openrouter_api_key: Optional[str] = Field(default=os.getenv("OPENROUTER_API_KEY"))
@@ -66,6 +69,16 @@ class Settings(BaseModel):
     cors_allow_origins_raw: str = Field(default=os.getenv("OPENPOKE_CORS_ALLOW_ORIGINS", "*"))
     enable_docs: bool = Field(default=os.getenv("OPENPOKE_ENABLE_DOCS", "1") != "0")
     docs_url: Optional[str] = Field(default=os.getenv("OPENPOKE_DOCS_URL", "/docs"))
+
+    # Agent directory in the interaction-agent prompt
+    agent_directory_limit: int = Field(default=_env_int("OPENPOKE_AGENT_DIRECTORY_LIMIT", 100))
+    agent_directory_open_cards: int = Field(default=_env_int("OPENPOKE_AGENT_DIRECTORY_OPEN_CARDS", 10))
+    agent_directory_matches: int = Field(default=_env_int("OPENPOKE_AGENT_DIRECTORY_MATCHES", 5))
+    agent_open_draft_days: int = Field(default=_env_int("OPENPOKE_OPEN_DRAFT_DAYS", 14))
+    agent_owner_check: bool = Field(default=os.getenv("OPENPOKE_AGENT_OWNER_CHECK", "1") != "0")
+
+    # Execution agents replay at most this many past requests (plus their open items)
+    execution_history_requests: int = Field(default=_env_int("OPENPOKE_EXECUTION_HISTORY_REQUESTS", 10))
 
     # Summarisation controls
     conversation_summary_threshold: int = Field(default=100)
